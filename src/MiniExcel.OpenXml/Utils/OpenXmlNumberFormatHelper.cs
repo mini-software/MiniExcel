@@ -791,7 +791,10 @@ internal static class Parser
             reader.ReadOneOrMore('s') ||
             reader.ReadOneOrMore('S') ||
             reader.ReadOneOrMore('g') ||
-            reader.ReadOneOrMore('G'))
+            reader.ReadOneOrMore('G') ||
+            reader.ReadOneOrMore('e') ||
+            reader.ReadOneOrMore('E') ||
+            ReadDayOfWeek(reader))
         {
             syntaxError = false;
             var length = reader.Position - offset;
@@ -800,6 +803,20 @@ internal static class Parser
 
         syntaxError = reader.Position < reader.Length;
         return null;
+    }
+
+    private static bool ReadDayOfWeek(Tokenizer reader)
+    {
+        // aaa and aaaa are the day of the week; a single a or aa is not a format code
+        var count = 0;
+        while (reader.Peek(count) is 'a' or 'A')
+            count++;
+
+        if (count < 3)
+            return false;
+
+        reader.Advance(count);
+        return true;
     }
 
     private static bool ReadLiteral(Tokenizer reader)
@@ -987,6 +1004,8 @@ internal static class Token
         token.StartsWith("s", StringComparison.OrdinalIgnoreCase) ||
         token.StartsWith("h", StringComparison.OrdinalIgnoreCase) ||
         (token.StartsWith("g", StringComparison.OrdinalIgnoreCase) && !IsGeneral(token)) ||
+        (token.StartsWith("e", StringComparison.OrdinalIgnoreCase) && !IsExponent(token)) ||
+        token.StartsWith("aaa", StringComparison.OrdinalIgnoreCase) ||
         string.Compare(token, "am/pm", StringComparison.OrdinalIgnoreCase) == 0 ||
         string.Compare(token, "a/p", StringComparison.OrdinalIgnoreCase) == 0 ||
         IsDurationPart(token);

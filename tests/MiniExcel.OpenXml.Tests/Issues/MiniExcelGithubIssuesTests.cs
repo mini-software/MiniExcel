@@ -1533,6 +1533,53 @@ public class MiniExcelGithubIssuesTests(ITestOutputHelper output)
         Assert.False(IsDateFormatString("General"));
         Assert.False(IsDateFormatString(@"_-* #,##0\ _P_t_s_-;\-* #,##0\ _P_t_s_-;_-* "" - ""??\ _P_t_s_-;_-@_- "));
     }
+    [Fact]
+    public void TestDateFormatWithWeekdayOrEraYear()
+    {
+        // aaa and aaaa are the short and long day of the week, e is the year of the era
+        Assert.True(IsDateFormatString("aaa"));
+        Assert.True(IsDateFormatString("aaaa"));
+        Assert.True(IsDateFormatString("AAAA"));
+        Assert.True(IsDateFormatString("m/d (aaa)"));
+        Assert.True(IsDateFormatString("yyyy/m/d aaaa h:mm"));
+        Assert.True(IsDateFormatString("m/d (aaa);@"));
+        Assert.True(IsDateFormatString("e/m/d"));
+        Assert.True(IsDateFormatString("[$-404]e/m/d"));
+        Assert.True(IsDateFormatString("ee"));
+        Assert.True(IsDateFormatString("[$-411]ge.m.d"));
+        Assert.True(IsDateFormatString("[$-411]ggge\"年\"m\"月\"d\"日\""));
+        Assert.False(IsDateFormatString("0.00E+00"));
+        Assert.False(IsDateFormatString("##0.0e-0"));
+        Assert.False(IsDateFormatString(@"0 \a"));
+        Assert.False(IsDateFormatString("0 \"aaa\""));
+    }
+
+    [Fact]
+    public void TestQueryDateWithWeekdayOrEraYearFormat()
+    {
+        using var workbook = new XLWorkbook();
+        var sheet = workbook.AddWorksheet("Sheet1");
+        string[] formats = ["m/d (aaa)", "aaaa", "e/m/d", "[$-411]ge.m.d"];
+        for (var i = 0; i < formats.Length; i++)
+        {
+            var cell = sheet.Cell(i + 1, 1);
+            cell.Value = new DateTime(2024, 1, 15);
+            cell.Style.NumberFormat.Format = formats[i];
+        }
+
+        using var stream = new MemoryStream();
+        workbook.SaveAs(stream);
+        stream.Position = 0;
+
+        var rows = _excelImporter.Query(stream).ToList();
+        Assert.Equal(formats.Length, rows.Count);
+        foreach (var row in rows)
+        {
+            object value = row.A;
+            Assert.Equal<object>(new DateTime(2024, 1, 15), value);
+        }
+    }
+
 
     /// <summary>
     /// Custom excel zip can't read and show Number of entries expected in End Of Central Directory does not correspond to number of entries in Central Directory. #272

@@ -219,11 +219,8 @@ internal partial class OpenXmlTemplate
 
     private static IEnumerable<ConditionalFormatRange> ParseConditionalFormatRanges(XElement worksheet)
     {
-        var conditionalFormatting = worksheet.Element(SpreadsheetNs + "conditionalFormatting");
-        if (conditionalFormatting is null)
-            yield break;
-
-        foreach (var format in conditionalFormatting.Elements())
+        // sqref is on each <conditionalFormatting>, the <cfRule> elements inside it only hold the rules
+        foreach (var format in worksheet.Elements(SpreadsheetNs + "conditionalFormatting"))
         {
             var ranges = format.Attribute("sqref")?.Value.Split(' ');
             if (ranges is null)

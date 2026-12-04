@@ -375,6 +375,26 @@ public class MiniExcelOpenXmlImporterTests(ITestOutputHelper output)
         Assert.Equal(TimeSpan.FromSeconds(11), (TimeSpan)row.Duration);
     }
 
+    private class DurationRow
+    {
+        public string Name { get; set; }
+        public TimeSpan Total { get; set; }
+    }
+
+    [Fact]
+    public void CustomDurationFormatReadsAsTimeSpan()
+    {
+        // [h]:mm is a custom format, written by Excel for totals over 24 hours.
+        var path = PathHelper.GetFile("xlsx/TestCustomDurationFormat.xlsx");
+
+        var row = _excelImporter.Query(path, true).First();
+        Assert.Equal(new TimeSpan(30, 15, 0), (TimeSpan)row.Total);
+
+        var rows = _excelImporter.Query<DurationRow>(path).ToList();
+        Assert.Equal(new TimeSpan(30, 15, 0), rows[0].Total);
+        Assert.Equal(new TimeSpan(7, 30, 0), rows[1].Total);
+    }
+
     [Fact]
     public void TestDatetimeSpanFormat_ClosedXml()
     {

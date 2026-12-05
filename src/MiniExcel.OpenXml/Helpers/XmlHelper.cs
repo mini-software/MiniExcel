@@ -4,13 +4,13 @@
 internal static partial class XmlHelper
 {
 #if NET
-    [GeneratedRegex("_(x[\\dA-Fa-f]{4})_", RegexOptions.Compiled)] private static partial Regex X4LRegexImpl();
+    [GeneratedRegex("_(?=x[\\dA-Fa-f]{4}_)", RegexOptions.Compiled)] private static partial Regex X4LRegexImpl();
     private static readonly Regex X4LRegex = X4LRegexImpl();
     
     [GeneratedRegex("_(X[\\dA-Fa-f]{4})_", RegexOptions.Compiled)] private static partial Regex UppercaseX4LRegexImpl();
     private static readonly Regex UppercaseX4LRegex = UppercaseX4LRegexImpl();
 #else
-    private static readonly Regex X4LRegex = new("_(x[\\dA-Fa-f]{4})_", RegexOptions.Compiled);
+    private static readonly Regex X4LRegex = new("_(?=x[\\dA-Fa-f]{4}_)", RegexOptions.Compiled);
     private static readonly Regex UppercaseX4LRegex = new("_(X[\\dA-Fa-f]{4})_", RegexOptions.Compiled);
 #endif
 
@@ -19,12 +19,17 @@ internal static partial class XmlHelper
         if (encodeStr is null)
             return null;
 
-        encodeStr = X4LRegex.Replace(encodeStr, "_x005F_$1_");
+        // Escape the underscore of every _xHHHH_, also when two of them
+        // share one (_x0041_x0042_), so Excel shows them as written
+        encodeStr = X4LRegex.Replace(encodeStr, "_x005F_");
 
         var sb = new StringBuilder(encodeStr.Length);
         foreach (var ch in encodeStr)
         {
-            if (XmlConvert.IsXmlChar(ch))
+            // XML parsers read a raw CR (or CRLF) as LF, so write CR the way Excel does
+            if (ch == '\r')
+                sb.Append("_x000D_");
+            else if (XmlConvert.IsXmlChar(ch))
                 sb.Append(ch);
             else
                 sb.Append(XmlConvert.EncodeName(ch.ToString()));

@@ -380,7 +380,7 @@ public class MiniExcelGithubIssuesAsyncTests(ITestOutputHelper output)
         for (int i = 0; i < chars.Length; i++)
         {
             _output.WriteLine($"{i}, {chars[i]}, {rows2[i]}");
-            if (i is not (9 or 10 or 13)) 
+            if (i is not (9 or 10))
                 Assert.Equal(strings[i], rows2[i]);
         }
 
@@ -394,7 +394,7 @@ public class MiniExcelGithubIssuesAsyncTests(ITestOutputHelper output)
         for (int i = 0; i < chars.Length; i++)
         {
             _output.WriteLine($"{i}, {chars[i]}, {rows[i]}");
-            if (i is not (13 or 9 or 10))
+            if (i is not (9 or 10))
                 Assert.Equal(strings[i], rows[i]);
         }
     }

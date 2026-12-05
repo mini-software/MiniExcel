@@ -106,8 +106,13 @@ internal partial class OpenXmlStyles
                         var formatCode = reader.GetAttribute("formatCode");
                                 
                         //TODO: determine the type according to the format
+                        var format = new OpenXmlNumberFormatHelper(formatCode ?? "");
                         var type = typeof(string);
-                        if (DateTimeHelper.IsDateTimeFormat(formatCode))
+                        if (format.IsTimeSpanFormat)
+                        {
+                            type = typeof(TimeSpan?);
+                        }
+                        else if (format.IsDateTimeFormat)
                         {
                             type = typeof(DateTime?);
                         }

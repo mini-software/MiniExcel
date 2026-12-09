@@ -50,6 +50,12 @@ flowchart LR
 - Simple and intuitive API to read, write, and fill Excel documents
 
 
+## Documentation for AI agents
+
+- [llms.txt](./llms.txt) provides a short index of documentation and source code.
+- [llms-full.txt](./llms-full.txt) bundles the v1 and v2 guides and migration notes in one file.
+- [AGENTS.md](./AGENTS.md) explains the repository layout, build and test commands, and contribution conventions for coding agents.
+
 ## Usage
 ### Installation
 

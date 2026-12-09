@@ -1,0 +1,27 @@
+# MiniExcel
+
+> MiniExcel is a .NET library for streaming XLSX and CSV data. It reads and writes rows, maps them to typed models or dictionaries, and fills XLSX templates.
+
+The main branch documents the v2 API (`MiniExcelLib.MiniExcelV2`). Use the v1 guide for the static `MiniExcelLibs.MiniExcel` API. Check the installed NuGet version before choosing examples or suggesting a migration.
+
+## Documentation
+
+- [Full documentation bundle](https://raw.githubusercontent.com/mini-software/MiniExcel/master/llms-full.txt): Single-file copy of the v2 and v1 usage guides, migration notes, and contributor entry points.
+- [v2 usage guide](https://github.com/mini-software/MiniExcel/blob/master/README.md): Installation, import, export, templates, editing, mapping, CSV, and FAQ.
+- [v1 usage guide](https://github.com/mini-software/MiniExcel/blob/master/README_V1.md): Examples for the original static API.
+- [v2 upgrade notes](https://github.com/mini-software/MiniExcel/blob/master/V2-Upgrade-Notes.md): Namespaces, compatibility, streaming, and changed options.
+- [MiniExcel on NuGet](https://www.nuget.org/packages/MiniExcel): Published package versions and dependencies.
+
+## Repository
+
+- [Agent instructions](https://github.com/mini-software/MiniExcel/blob/master/AGENTS.md): Repository layout, generated sync methods, tests, and documentation conventions.
+- [Contributing](https://github.com/mini-software/MiniExcel/blob/master/CONTRIBUTING.md): Contribution workflow and AI usage policy.
+- [Source](https://github.com/mini-software/MiniExcel/tree/master/src): Core providers, XLSX, CSV, fluent mapping, and legacy facade.
+- [Tests](https://github.com/mini-software/MiniExcel/tree/master/tests): XLSX and CSV test projects and fixtures.
+
+## Optional
+
+- [简体中文文档](https://github.com/mini-software/MiniExcel/blob/master/README.zh-CN.md): Simplified Chinese guide.
+- [繁體中文文件](https://github.com/mini-software/MiniExcel/blob/master/README.zh-Hant.md): Traditional Chinese guide.
+- [Sample applications](https://github.com/mini-software/MiniExcel/tree/master/samples): Minimal APIs and Blazor examples.
+- [Benchmarks](https://github.com/mini-software/MiniExcel.Benchmarks): Separate repository for performance comparisons.

@@ -136,7 +136,9 @@ internal partial class OpenXmlTemplate
         if ((_pendingImages.Count == 0 && _capturedImages.Count == 0) || !rowXml.Contains(ImageMarkerPrefix))
             return rowXml;
 
-        var rowElement = XElement.Parse(rowXml);
+        // the row is parsed in the namespaces of the worksheet: the text that is rendered does not declare them
+        var rows = ParseRows(rowXml);
+        var rowElement = rows.Elements().First();
 
         var ht = rowElement.Attribute("ht")?.Value;
         var rowHeightPoints = double.TryParse(ht, NumberStyles.Float, CultureInfo.InvariantCulture, out var height)
@@ -186,7 +188,7 @@ internal partial class OpenXmlTemplate
             textElement.SetValue(newCellValue.Trim());
         }
 
-        return rowElement.ToString();
+        return SerializeRows(rows);
     }
 
     /// <summary>

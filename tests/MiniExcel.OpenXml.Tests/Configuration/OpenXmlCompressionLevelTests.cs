@@ -79,30 +79,61 @@ public class OpenXmlCompressionLevelTests
     }
 
     [Fact]
-    public void NoCompression_StoresTheEntriesAsTheyAre()
+    public async Task NoCompression_StoresTheEntriesAsTheyAre()
     {
-        var zip = CompressionScenarios.RunAsync(CompressionScenario.Export, useAsync: false,
-            configuration => configuration.CompressionLevel = CompressionLevel.NoCompression).GetAwaiter().GetResult();
+        var zip = await CompressionScenarios.RunAsync(CompressionScenario.Export, useAsync: false,
+            configuration => configuration.CompressionLevel = CompressionLevel.NoCompression);
 
         using var archive = new ZipArchive(new MemoryStream(zip), ZipArchiveMode.Read);
         Assert.All(archive.Entries, entry => Assert.Equal(entry.Length, entry.CompressedLength));
     }
 
+    // The parts of the first sheet that the second InsertSheet leaves as they are: they keep the level the file was written with.
+    private static readonly HashSet<string> PartsInsertSheetLeavesAlone =
+    [
+        "_rels/.rels",
+        "xl/worksheets/sheet1.xml",
+        "xl/drawings/drawing1.xml",
+        "xl/drawings/_rels/drawing1.xml.rels"
+    ];
+
     /// <summary>
-    /// InsertSheet writes into the existing file: the parts it creates or replaces get the configured level,
-    /// the ones it does not touch (the first sheet here) are not recompressed.
+    /// The levels the file is written with, then given a second sheet with. The pairs differ by compression method (stored or deflated)
+    /// on every runtime, and by level bits from .NET 9 on, so a part that keeps its old level is caught in both directions.
+    /// </summary>
+    public static TheoryData<CompressionLevel, CompressionLevel, bool> InsertSheetLevels()
+    {
+        (CompressionLevel FileLevel, CompressionLevel InsertLevel)[] pairs =
+        [
+            (CompressionLevel.NoCompression, CompressionLevel.Optimal),
+            (CompressionLevel.Optimal, CompressionLevel.NoCompression),
+            (CompressionLevel.Fastest, CompressionLevel.Optimal),
+            (CompressionLevel.Optimal, CompressionLevel.Fastest),
+        ];
+
+        var data = new TheoryData<CompressionLevel, CompressionLevel, bool>();
+        foreach (var (fileLevel, insertLevel) in pairs)
+        {
+            data.Add(fileLevel, insertLevel, false);
+            data.Add(fileLevel, insertLevel, true);
+        }
+        return data;
+    }
+
+    /// <summary>
+    /// InsertSheet writes into the existing file: every part it creates, replaces or rewrites (the second sheet, the styles, the shared strings,
+    /// the workbook, the content types and so on) gets the configured level, the ones it does not touch (the first sheet here) are not recompressed.
     /// </summary>
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task InsertSheet_OnlyCompressesTheParts_ItWrites(bool useAsync)
+    [MemberData(nameof(InsertSheetLevels))]
+    public async Task InsertSheet_CompressesTheParts_ItWrites_AndKeepsTheOthers(CompressionLevel fileLevel, CompressionLevel insertLevel, bool useAsync)
     {
         var exporter = MiniExcelV2.Exporters.GetOpenXmlExporter();
         var sheet = SampleRows(500).ToList();
         using var stream = new MemoryStream();
 
-        var first = new OpenXmlConfiguration { FastMode = true, CompressionLevel = CompressionLevel.NoCompression };
-        var second = new OpenXmlConfiguration { FastMode = true, CompressionLevel = CompressionLevel.Optimal };
+        var first = new OpenXmlConfiguration { FastMode = true, CompressionLevel = fileLevel };
+        var second = new OpenXmlConfiguration { FastMode = true, CompressionLevel = insertLevel };
         if (useAsync)
         {
             await exporter.ExportAsync(stream, sheet, configuration: first);
@@ -114,11 +145,12 @@ public class OpenXmlCompressionLevelTests
             exporter.InsertSheet(stream, sheet, "Second", configuration: second);
         }
 
-        var entries = ZipEntryCompression.Read(stream.ToArray());
-        var stored = ZipEntryCompression.Probe(CompressionLevel.NoCompression);
-        var optimal = ZipEntryCompression.Probe(CompressionLevel.Optimal);
-        Assert.Equal(stored, entries["xl/worksheets/sheet1.xml"]);
-        Assert.Equal(optimal, entries["xl/worksheets/sheet2.xml"]);
+        var zip = stream.ToArray();
+        var entries = ZipEntryCompression.Read(zip);
+        Assert.All(PartsInsertSheetLeavesAlone, part => Assert.Contains(part, entries.Keys));
+        Assert.Contains("[Content_Types].xml", entries.Keys);
+
+        ZipEntryCompression.AssertCompressedAs(zip, name => PartsInsertSheetLeavesAlone.Contains(name) ? fileLevel : insertLevel);
     }
 
     [Fact]

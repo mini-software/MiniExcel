@@ -72,14 +72,27 @@ internal static class ZipEntryCompression
     /// Fails, listing the entries, if any entry of <paramref name="zip"/> was not compressed the way <paramref name="expected"/> is.
     /// </summary>
     public static void AssertAllCompressedAs(byte[] zip, CompressionLevel expected)
+        => AssertCompressedAs(zip, _ => expected);
+
+    /// <summary>
+    /// Fails, listing the entries, if any entry of <paramref name="zip"/> was not compressed the way
+    /// <paramref name="expectedLevelOf"/> says for its name.
+    /// </summary>
+    public static void AssertCompressedAs(byte[] zip, Func<string, CompressionLevel> expectedLevelOf)
     {
-        var expectedInfo = Probe(expected);
-        var mismatches = Read(zip)
-            .Where(entry => entry.Value != expectedInfo)
-            .Select(entry => $"{entry.Key}: method {entry.Value.Method}, level bits {entry.Value.LevelBits}")
-            .ToList();
+        var probes = new Dictionary<CompressionLevel, Info>();
+        var mismatches = new List<string>();
+        foreach (var (name, actual) in Read(zip))
+        {
+            var level = expectedLevelOf(name);
+            if (!probes.TryGetValue(level, out var expected))
+                probes[level] = expected = Probe(level);
+
+            if (actual != expected)
+                mismatches.Add($"{name}: method {actual.Method}, level bits {actual.LevelBits}, expected {level} (method {expected.Method}, level bits {expected.LevelBits})");
+        }
 
         Assert.True(mismatches.Count == 0,
-            $"Expected every entry to be compressed as {expected} (method {expectedInfo.Method}, level bits {expectedInfo.LevelBits}), but:{Environment.NewLine}{string.Join(Environment.NewLine, mismatches)}");
+            $"Some entries were not compressed at the expected level:{Environment.NewLine}{string.Join(Environment.NewLine, mismatches)}");
     }
 }

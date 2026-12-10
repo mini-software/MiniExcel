@@ -627,10 +627,13 @@ internal sealed partial class OpenXmlWriter : IMiniExcelWriter
             return;
         }
 
+        XDocument doc;
         var stream = await contentTypesZipEntry.OpenAsync(cancellationToken).ConfigureAwait(false);
-        await using var disposableStream = stream.ConfigureAwait(false);
+        await using (var disposableStream = stream.ConfigureAwait(false))
+        {
+            doc = await XDocument.LoadAsync(stream, LoadOptions.None, cancellationToken).ConfigureAwait(false);
+        }
 
-        var doc = await XDocument.LoadAsync(stream, LoadOptions.None, cancellationToken).ConfigureAwait(false);
         var ns = doc.Root!.GetDefaultNamespace();
         var typesElement = doc.Descendants(ns + "Types").Single();
 
@@ -653,8 +656,14 @@ internal sealed partial class OpenXmlWriter : IMiniExcelWriter
             }
         }
 
-        stream.Seek(0, SeekOrigin.Begin);
-        await doc.SaveAsync(stream, SaveOptions.None, cancellationToken).ConfigureAwait(false);
+        // Replace the entry, as InsertSheet does with its other rewritten parts: an entry saved over in place keeps the compression it was first written with, so it would ignore the configured level.
+        // Past this point nothing may be cancelled: with the old content types deleted, a cancellation would leave the archive without a complete [Content_Types].xml, so the calls below take no token. A cancellation that arrives now is not observed.
+        contentTypesZipEntry.Delete();
+        var newEntry = _archive.CreateEntry(ExcelFileNames.ContentTypes, _configuration.CompressionLevel);
+
+        var newStream = await newEntry.OpenAsync(CancellationToken.None).ConfigureAwait(false);
+        await using var disposableNewStream = newStream.ConfigureAwait(false);
+        await doc.SaveAsync(newStream, SaveOptions.None, CancellationToken.None).ConfigureAwait(false);
     }
 
     [CreateSyncVersion]

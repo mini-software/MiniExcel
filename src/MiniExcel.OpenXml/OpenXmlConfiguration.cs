@@ -56,13 +56,15 @@ public class OpenXmlConfiguration : MiniExcelBaseConfiguration
 
     /// <summary>
     /// The level the exporter compresses every part of the file with: worksheets, styles, shared strings, pictures and the rest.
-    /// It applies to <c>Export</c>, <c>InsertSheet</c> and <c>CopyAndAddSheet</c>. The templater and the editor ignore it.
+    /// It applies to <c>Export</c>, <c>InsertSheet</c> and <c>CopyAndAddSheet</c>. The templater, the editor and the FluentMapping exporter and templater do not use it.
     /// </summary>
     /// <remarks>
+    /// <c>CopyAndAddSheet</c> compresses every part of the new file with this level. <c>InsertSheet</c> compresses the parts it writes or replaces with it
+    /// and leaves the other parts as they are, so a file that was written with another level can end up with a mix of levels.
     /// <list type="bullet">
     /// <item><see cref="System.IO.Compression.CompressionLevel.Fastest" /> (the default) writes the quickest and gives the biggest file.</item>
     /// <item><see cref="System.IO.Compression.CompressionLevel.Optimal" /> gives a much smaller file for more CPU time, a good choice for large exports.</item>
-    /// <item><see cref="System.IO.Compression.CompressionLevel.SmallestSize" /> (.NET 6 and later) is the slowest. Its file is at most a few percent smaller than Optimal's, and on .NET 9 and later often not smaller at all.</item>
+    /// <item><c>SmallestSize</c> (.NET 6 and later) is the slowest. Its file is typically a few percent smaller than Optimal's, and on .NET 9 and later often not smaller at all.</item>
     /// <item><see cref="System.IO.Compression.CompressionLevel.NoCompression" /> stores the parts as they are.</item>
     /// </list>
     /// The size of the file does not depend on this setting only: from .NET 9 on, the same level compresses differently than on .NET 8.

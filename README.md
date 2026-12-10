@@ -776,9 +776,11 @@ exporter.Export("Book1.xlsx", dt, configuration: config);
 
 #### 14. Compression level
 
-The parts of an exported file (worksheets, styles, shared strings, pictures and so on) are compressed with `CompressionLevel.Fastest` by default. It is the quickest to write, but it gives the biggest file. If the size of the file matters more to you than the time it takes to write it, for example for large exports, set `CompressionLevel`:
+The parts of an exported file (worksheets, styles, shared strings, pictures and so on) are compressed with `CompressionLevel.Fastest` by default. It is the quickest to write, but of the compressing levels it gives the biggest file. If the size of the file matters more to you than the time it takes to write it, for example for large exports, set `CompressionLevel`:
 
 ```csharp
+using System.IO.Compression;
+
 var exporter = MiniExcelV2.Exporters.GetOpenXmlExporter();
 var config = new OpenXmlConfiguration
 {

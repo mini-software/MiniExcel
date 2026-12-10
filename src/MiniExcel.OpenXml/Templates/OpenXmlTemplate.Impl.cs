@@ -697,7 +697,7 @@ internal partial class OpenXmlTemplate
 
             var rowXmlString = rowXml.ToString();
             var extract = "";
-            var newCellValue = "";
+            string? newCellValue = null;
 
             var ifIndex = rowXmlString.IndexOf("@if", StringComparison.Ordinal);
             var endifIndex = rowXmlString.IndexOf("@endif", StringComparison.Ordinal);
@@ -706,7 +706,7 @@ internal partial class OpenXmlTemplate
             {
                 extract = rowXmlString.Substring(ifIndex, endifIndex - ifIndex + 6);
             }
-            var lines = extract.Split('\n');
+            var lines = SplitIfBlock(extract);
 
             var isDictOrTable = rowInfo.IsDictionary || rowInfo.IsDataTable;
             var dict = item as IDictionary<string, object?>;
@@ -745,18 +745,18 @@ internal partial class OpenXmlTemplate
 
                     if (EvaluateStatement(value, newLines[1], newLines[2]))
                     {
-                        newCellValue += lines[i + 1];
+                        newCellValue = lines[i + 1];
                         break;
                     }
                 }
                 else if (lines[i].Contains("@else"))
                 {
-                    newCellValue += lines[i + 1];
+                    newCellValue = lines[i + 1];
                     break;
                 }
             }
 
-            if (!string.IsNullOrEmpty(newCellValue))
+            if (newCellValue is not null)
             {
                 rowXml.Replace(extract, newCellValue);
             }
@@ -1585,6 +1585,14 @@ internal partial class OpenXmlTemplate
             dimension.SetAttributeValue("ref", $"A1:{letter}{digit + maxRowIndexDiff}");
         }
     }
+
+    /// <summary>
+    /// Splits an @if ... @endif block taken from the cell XML into its lines.
+    /// The XML writer writes the line breaks of the cell text as Environment.NewLine ("\r\n" on Windows), and a template
+    /// can contain "\r\n" as well, so splitting at '\n' alone would leave a '\r' at the end of every line, and with it at the
+    /// end of the last operand of a condition ("Jack\r" is not "Jack") and of the text that is written to the cell.
+    /// </summary>
+    internal static string[] SplitIfBlock(string block) => block.Replace("\r\n", "\n").Split('\n');
 
     private static bool EvaluateStatement(object? tagValue, string comparisonOperator, string value)
     {

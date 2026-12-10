@@ -774,6 +774,19 @@ exporter.Export("Book1.xlsx", dt, configuration: config);
 
 ![image](docs/images/freeze-pane-1.png)
 
+#### 14. Compression level
+
+The parts of an exported file (worksheets, styles, shared strings, pictures and so on) are compressed with `CompressionLevel.Fastest` by default. It is the quickest to write, but it gives the biggest file. If the size of the file matters more to you than the time it takes to write it, for example for large exports, set `CompressionLevel`:
+
+```csharp
+var exporter = MiniExcelV2.Exporters.GetOpenXmlExporter();
+var config = new OpenXmlConfiguration
+{
+    CompressionLevel = CompressionLevel.Optimal   // default is CompressionLevel.Fastest
+};
+
+exporter.Export("Book1.xlsx", values, configuration: config);
+```
 
 ### Fill Data To Excel Template <a name="docs-template" />
 

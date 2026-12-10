@@ -1,6 +1,6 @@
 ﻿namespace MiniExcelLib.OpenXml.Styles.Builder;
 
-internal sealed partial class SheetStyleBuilderContext(Dictionary<string, string> contentTypes, ZipArchive archive, Encoding encoding) : IDisposable, IAsyncDisposable
+internal sealed partial class SheetStyleBuilderContext(Dictionary<string, string> contentTypes, ZipArchive archive, Encoding encoding, CompressionLevel compressionLevel) : IDisposable, IAsyncDisposable
 {
     private const string EmptyStylesXml = 
         """
@@ -11,6 +11,7 @@ internal sealed partial class SheetStyleBuilderContext(Dictionary<string, string
     private readonly Dictionary<string, string> _contentTypes = contentTypes;
     private readonly ZipArchive _archive = archive;
     private readonly Encoding _encoding = encoding;
+    private readonly CompressionLevel _compressionLevel = compressionLevel;
 
     private StringReader? _emptyStylesXmlStringReader;
     private ZipArchiveEntry? _oldStyleXmlZipEntry;
@@ -85,7 +86,7 @@ internal sealed partial class SheetStyleBuilderContext(Dictionary<string, string
 
             _oldXmlReaderStream = await _oldStyleXmlZipEntry.OpenAsync(cancellationToken).ConfigureAwait(false);
             OldXmlReader = XmlReader.Create(_oldXmlReaderStream, xmlReaderSettings);
-            _newStyleXmlZipEntry = _archive.CreateEntry(ExcelFileNames.Styles + ".temp", CompressionLevel.Fastest);
+            _newStyleXmlZipEntry = _archive.CreateEntry(ExcelFileNames.Styles + ".temp", _compressionLevel);
         }
         else
         {
@@ -93,7 +94,7 @@ internal sealed partial class SheetStyleBuilderContext(Dictionary<string, string
             _emptyStylesXmlStringReader = new StringReader(EmptyStylesXml);
             OldXmlReader = XmlReader.Create(_emptyStylesXmlStringReader, xmlReaderSettings);
 
-            _newStyleXmlZipEntry = _archive.CreateEntry(ExcelFileNames.Styles, CompressionLevel.Fastest);
+            _newStyleXmlZipEntry = _archive.CreateEntry(ExcelFileNames.Styles, _compressionLevel);
         }
 
         _newXmlWriterStream = await _newStyleXmlZipEntry.OpenAsync(cancellationToken).ConfigureAwait(false);
@@ -153,7 +154,7 @@ internal sealed partial class SheetStyleBuilderContext(Dictionary<string, string
             {
                 _oldStyleXmlZipEntry?.Delete();
                 _oldStyleXmlZipEntry = null;
-                var finalStyleXmlZipEntry = _archive.CreateEntry(ExcelFileNames.Styles, CompressionLevel.Fastest);
+                var finalStyleXmlZipEntry = _archive.CreateEntry(ExcelFileNames.Styles, _compressionLevel);
 
                 var tempStream = await _newStyleXmlZipEntry!.OpenAsync(cancellationToken).ConfigureAwait(false);
                 await using (var disposableTempStream = tempStream.ConfigureAwait(false))

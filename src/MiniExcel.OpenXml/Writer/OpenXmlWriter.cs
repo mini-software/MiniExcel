@@ -35,7 +35,7 @@ internal sealed partial class OpenXmlWriter : IMiniExcelWriter
         _printHeader = printHeader;
         _sheetName = sheetName;
 
-        _sheetStyleBuilderContext = new SheetStyleBuilderContext(_zipContentsMap, _archive, Utf8WithBom);
+        _sheetStyleBuilderContext = new SheetStyleBuilderContext(_zipContentsMap, _archive, Utf8WithBom, configuration.CompressionLevel);
     }
 
     [CreateSyncVersion]
@@ -172,7 +172,7 @@ internal sealed partial class OpenXmlWriter : IMiniExcelWriter
     [CreateSyncVersion]
     private async Task<int> CreateSheetXmlAsync(object? values, string sheetPath, IProgress<int>? progress, CancellationToken cancellationToken)
     {
-        var entry = _archive.CreateEntry(sheetPath, CompressionLevel.Fastest);
+        var entry = _archive.CreateEntry(sheetPath, _configuration.CompressionLevel);
         var rowsWritten = 0;
 
         var zipStream = await entry.OpenAsync(cancellationToken).ConfigureAwait(false);
@@ -493,7 +493,7 @@ internal sealed partial class OpenXmlWriter : IMiniExcelWriter
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            var entry = _archive.CreateEntry(item.Path, CompressionLevel.Fastest);
+            var entry = _archive.CreateEntry(item.Path, _configuration.CompressionLevel);
 
             var zipStream = await entry.OpenAsync(cancellationToken).ConfigureAwait(false);
             await using var disposableZipStream = zipStream.ConfigureAwait(false);
@@ -662,7 +662,7 @@ internal sealed partial class OpenXmlWriter : IMiniExcelWriter
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        var entry = _archive.CreateEntry(path, CompressionLevel.Fastest);
+        var entry = _archive.CreateEntry(path, _configuration.CompressionLevel);
 
         var zipStream = await entry.OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var disposableZipStream = zipStream.ConfigureAwait(false);

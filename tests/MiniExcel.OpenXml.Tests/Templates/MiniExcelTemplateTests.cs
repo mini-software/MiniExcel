@@ -544,6 +544,89 @@ public class MiniExcelTemplateTests
         Assert.Equal(expected, grade.Trim());
     }
 
+    [Theory]
+    [InlineData("@if(name == Jack)", "Jack", "yes")]
+    [InlineData("@if(name == Jack)", "Tom", "no")]
+    [InlineData("@if(name != Jack)", "Jack", "no")]
+    [InlineData("@if(name != Jack)", "Tom", "yes")]
+    public void IfStatementComparesStrings(string condition, string name, string expected)
+    {
+        using var templatePath = AutoDeletingPath.Create();
+        var templateRows = new[]
+        {
+            new Dictionary<string, object> { ["Name"] = "{{items.name}}", ["Grade"] = $"{condition}\nyes\n@else\nno\n@endif" }
+        };
+        MiniExcelV2.Exporters.GetOpenXmlExporter().Export(templatePath.ToString(), templateRows);
+
+        using var path = AutoDeletingPath.Create();
+        _excelTemplater.FillTemplate(path.ToString(), templatePath.ToString(), new { items = new[] { new { name } } });
+
+        var rows = _excelImporter.Query(path.ToString()).ToList();
+        string grade = rows[1].B;
+
+        // Not trimmed on purpose: a stray "\r" left over from the line break is part of the bug.
+        // The line breaks of the template are written as "\r\n" by the XML writer on Windows only.
+        Assert.Equal(expected, grade);
+    }
+
+    [Theory]
+    [InlineData("Jack", "A")]
+    [InlineData("Tom", "B")]
+    [InlineData("Eric", "C")]
+    public void IfStatementComparesStringsInElseIfChain(string name, string expected)
+    {
+        using var templatePath = AutoDeletingPath.Create();
+        var templateRows = new[]
+        {
+            new Dictionary<string, object> { ["Name"] = "{{items.name}}", ["Grade"] = "@if(name == Jack)\nA\n@elseif(name == Tom)\nB\n@else\nC\n@endif" }
+        };
+        MiniExcelV2.Exporters.GetOpenXmlExporter().Export(templatePath.ToString(), templateRows);
+
+        using var path = AutoDeletingPath.Create();
+        _excelTemplater.FillTemplate(path.ToString(), templatePath.ToString(), new { items = new[] { new { name } } });
+
+        var rows = _excelImporter.Query(path.ToString()).ToList();
+        string grade = rows[1].B;
+        Assert.Equal(expected, grade);
+    }
+
+    [Theory]
+    [InlineData("@if(name == Tom)\nyes\n@else\n\n@endif", "Jack", "")]
+    [InlineData("@if(name == Tom)\nyes\n@else\n\n@endif", "Tom", "yes")]
+    [InlineData("@if(name == Jack)\n\n@else\nno\n@endif", "Jack", "")]
+    [InlineData("@if(name == Jack)\n\n@else\nno\n@endif", "Tom", "no")]
+    public void IfStatementWithAnEmptyBranchClearsTheCell(string cell, string name, string expected)
+    {
+        using var templatePath = AutoDeletingPath.Create();
+        var templateRows = new[]
+        {
+            new Dictionary<string, object> { ["Name"] = "{{items.name}}", ["Grade"] = cell }
+        };
+        MiniExcelV2.Exporters.GetOpenXmlExporter().Export(templatePath.ToString(), templateRows);
+
+        using var path = AutoDeletingPath.Create();
+        _excelTemplater.FillTemplate(path.ToString(), templatePath.ToString(), new { items = new[] { new { name } } });
+
+        // An empty branch is a branch like any other: the whole @if block is replaced, no template text is left behind
+        var rows = _excelImporter.Query(path.ToString()).ToList();
+        string? grade = rows[1].B;
+        Assert.Equal(expected, grade ?? "");
+    }
+
+    // The tests above only reproduce the original bug where the XML writer emits "\r\n" for a line break (Windows),
+    // and CI runs on Linux. This one checks the line splitting itself, so it guards the fix on every OS.
+    [Theory]
+    [InlineData("\n")]
+    [InlineData("\r\n")]
+    public void IfBlockIsSplitIntoLinesWithoutCarriageReturns(string lineBreak)
+    {
+        var block = string.Join(lineBreak, "@if(name == Jack)", "yes", "@else", "no", "@endif");
+
+        var lines = MiniExcelLib.OpenXml.Templates.OpenXmlTemplate.SplitIfBlock(block);
+
+        Assert.Equal(["@if(name == Jack)", "yes", "@else", "no", "@endif"], lines);
+    }
+
     [Fact]
     public void TestIEnumerableType()
     {

@@ -1269,4 +1269,105 @@ public class MiniExcelTemplateTests
         Assert.Equal("1", CellText(sheets[^1].Xml, "C1"));
         Assert.Equal("1", CellText(sheets[^1].Xml, "C5"));
     }
+
+    private const string WorksheetContentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml";
+
+    /// <summary>
+    /// The worksheet parts that the sheets of workbook.xml point to, and the parts that [Content_Types].xml declares as worksheets.
+    /// Strict readers (OpenXML SDK, ClosedXML) need these two to be the same set.
+    /// </summary>
+    private static (List<string> Referenced, List<string> Declared) GetWorksheetParts(string path)
+    {
+        XNamespace spreadsheetNs = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+        XNamespace relationshipNs = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+        XNamespace packageNs = "http://schemas.openxmlformats.org/package/2006/relationships";
+        XNamespace typesNs = "http://schemas.openxmlformats.org/package/2006/content-types";
+
+        using var zip = ZipFile.OpenRead(path);
+        using var workbookStream = zip.GetEntry("xl/workbook.xml")!.Open();
+        using var relsStream = zip.GetEntry("xl/_rels/workbook.xml.rels")!.Open();
+        using var typesStream = zip.GetEntry("[Content_Types].xml")!.Open();
+
+        var targets = XDocument.Load(relsStream).Descendants(packageNs + "Relationship")
+            .ToDictionary(r => (string)r.Attribute("Id")!, r => (string)r.Attribute("Target")!);
+
+        var referenced = XDocument.Load(workbookStream).Descendants(spreadsheetNs + "sheet")
+            .Select(sheet => targets[(string)sheet.Attribute(relationshipNs + "id")!])
+            .Select(target => target.StartsWith('/') ? target : "/xl/" + target)
+            .Order().ToList();
+
+        var declared = XDocument.Load(typesStream).Descendants(typesNs + "Override")
+            .Where(o => (string?)o.Attribute("ContentType") == WorksheetContentType)
+            .Select(o => (string)o.Attribute("PartName")!)
+            .Order().ToList();
+
+        return (referenced, declared);
+    }
+
+    [Fact]
+    public void ParametrizedSheetsDeclareTheWorksheetContentTypeOfEveryGeneratedSheet()
+    {
+        using var template = AutoDeletingPath.Create();
+        using (var wb = new ClosedXML.Excel.XLWorkbook())
+        {
+            wb.AddWorksheet("$Items$").Cell("A1").Value = "{{Name}}";
+            wb.SaveAs(template.FilePath);
+        }
+
+        using var path = AutoDeletingPath.Create();
+        _excelTemplater.FillTemplate(path.ToString(), template.FilePath, new { Items = new[] { new { Name = "A" }, new { Name = "B" }, new { Name = "C" } } });
+
+        var (referenced, declared) = GetWorksheetParts(path.ToString());
+        Assert.Equal(["/xl/worksheets/sheet1.xml", "/xl/worksheets/sheet2.xml", "/xl/worksheets/sheet3.xml"], referenced);
+        Assert.Equal(referenced, declared);
+
+        // ClosedXML reads through the OpenXML SDK, which rejects a worksheet part with a wrong content type
+        using var reopened = new ClosedXML.Excel.XLWorkbook(path.ToString());
+        Assert.Equal(["A", "B", "C"], reopened.Worksheets.Select(ws => ws.Cell("A1").GetString()));
+    }
+
+    [Fact]
+    public void ParametrizedSheetsBetweenFixedSheetsDeclareTheWorksheetContentType()
+    {
+        using var template = AutoDeletingPath.Create();
+        using (var wb = new ClosedXML.Excel.XLWorkbook())
+        {
+            wb.AddWorksheet("Summary").Cell("A1").Value = "{{Title}}";
+            wb.AddWorksheet("$Items$").Cell("A1").Value = "{{Name}}";
+            wb.AddWorksheet("Footer").Cell("A1").Value = "{{Title}}";
+            wb.SaveAs(template.FilePath);
+        }
+
+        using var path = AutoDeletingPath.Create();
+        _excelTemplater.FillTemplate(path.ToString(), template.FilePath, new { Title = "T", Items = new[] { new { Name = "A" }, new { Name = "B" } } });
+
+        // 3 worksheets in the template, 4 in the result: the template alone cannot say which parts exist
+        var (referenced, declared) = GetWorksheetParts(path.ToString());
+        Assert.Equal(4, referenced.Count);
+        Assert.Equal(referenced, declared);
+
+        using var reopened = new ClosedXML.Excel.XLWorkbook(path.ToString());
+        Assert.Equal(["T", "A", "B", "T"], reopened.Worksheets.Select(ws => ws.Cell("A1").GetString()));
+    }
+
+    [Fact]
+    public void ParametrizedSheetsWithNoItemsDoNotLeaveWorksheetContentTypesBehind()
+    {
+        using var template = AutoDeletingPath.Create();
+        using (var wb = new ClosedXML.Excel.XLWorkbook())
+        {
+            wb.AddWorksheet("$Items$").Cell("A1").Value = "{{Name}}";
+            wb.AddWorksheet("$Others$").Cell("A1").Value = "{{Name}}";
+            wb.AddWorksheet("Footer").Cell("A1").Value = "{{Title}}";
+            wb.SaveAs(template.FilePath);
+        }
+
+        using var path = AutoDeletingPath.Create();
+        _excelTemplater.FillTemplate(path.ToString(), template.FilePath, new { Title = "T", Items = Array.Empty<object>(), Others = Array.Empty<object>() });
+
+        // 3 worksheets in the template, 1 in the result: no override may point at the two adjacent parts that are gone
+        var (referenced, declared) = GetWorksheetParts(path.ToString());
+        Assert.Equal(["/xl/worksheets/sheet1.xml"], referenced);
+        Assert.Equal(referenced, declared);
+    }
 }

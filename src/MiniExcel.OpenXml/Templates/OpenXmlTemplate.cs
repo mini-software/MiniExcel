@@ -222,7 +222,8 @@ internal partial class OpenXmlTemplate : IMiniExcelTemplate
             calcChainRecord?.Remove();
         }
         
-        // saving the (possibly edited) [Content_Types].xml entry 
+        // saving the (possibly edited) [Content_Types].xml entry
+        SyncWorksheetContentTypes(contentTypesDoc, allSheetInfos);
         EnsureImageContentTypes(contentTypesDoc);
         await SaveXmlToZipAsync(outputFileArchive.ZipFile, ExcelFileNames.ContentTypes, contentTypesDoc, cancellationToken).ConfigureAwait(false);
 

@@ -239,6 +239,46 @@ internal partial class OpenXmlTemplate
     }
 
     /// <summary>
+    /// Makes the worksheet overrides of [Content_Types].xml describe the worksheets that were actually written.
+    /// The template declares only its own sheets, but a parametrized sheet ($Items$) is expanded to as many
+    /// parts as there are items, and sheet parts without an override fall back to the workbook content type
+    /// of the "xml" default, which strict readers (OpenXML SDK, ClosedXML) reject.
+    /// </summary>
+    private static void SyncWorksheetContentTypes(XDocument contentTypesDoc, List<(int Index, string Name)> sheetInfos)
+    {
+        if (contentTypesDoc.Root is not { } root)
+            return;
+
+        var ns = root.Name.Namespace;
+        var worksheetParts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (index, _) in sheetInfos)
+            worksheetParts.Add($"/xl/worksheets/sheet{index}.xml");
+
+        // Overrides of template sheets that no longer exist: the list is materialized before removing, because
+        // removing from a live Elements() enumeration skips the sibling that follows each removed node
+        var staleOverrides = root.Elements(ns + "Override")
+            .Where(element => element.Attribute("ContentType")?.Value == ExcelContentTypes.Worksheet &&
+                              !worksheetParts.Contains(element.Attribute("PartName")?.Value ?? ""))
+            .ToList();
+        foreach (var staleOverride in staleOverrides)
+            staleOverride.Remove();
+
+        var declaredParts = new HashSet<string>(
+            root.Elements(ns + "Override").Select(element => element.Attribute("PartName")?.Value ?? ""),
+            StringComparer.OrdinalIgnoreCase);
+
+        foreach (var worksheetPart in worksheetParts.OrderBy(part => part, StringComparer.Ordinal))
+        {
+            if (declaredParts.Add(worksheetPart))
+            {
+                root.Add(new XElement(ns + "Override",
+                    new XAttribute("PartName", worksheetPart),
+                    new XAttribute("ContentType", ExcelContentTypes.Worksheet)));
+            }
+        }
+    }
+
+    /// <summary>
     /// Parses the template to build a mapping from each sheet name to the corresponding xml path
     /// </summary>
     [CreateSyncVersion]

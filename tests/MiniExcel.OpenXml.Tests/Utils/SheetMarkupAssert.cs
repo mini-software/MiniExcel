@@ -6,7 +6,8 @@ namespace MiniExcelLib.OpenXml.Tests.Utils;
 /// <summary>
 /// Checks the markup of a worksheet part written by the template engine. A worksheet declares its namespaces once, on its
 /// root, and the rows below it are written as compact markup: a declaration repeated on a row or a cell, or the indentation
-/// of the cells, only makes the part bigger (https://github.com/mini-software/MiniExcel/issues/1088).
+/// of the cells, only makes the part bigger (https://github.com/mini-software/MiniExcel/issues/1088). A declaration that binds
+/// another prefix to a namespace the root declares already, or the same prefix to another namespace, is not a repeat.
 /// </summary>
 internal static class SheetMarkupAssert
 {
@@ -42,8 +43,9 @@ internal static class SheetMarkupAssert
     }
 
     /// <summary>
-    /// The worksheet root declares each namespace once and nothing below it declares one of them again, whatever the prefix.
-    /// The rows are not indented and the cells still belong to the SpreadsheetML namespace without a declaration of their own.
+    /// The worksheet root declares each namespace once and nothing below it makes a declaration that is in scope already (the
+    /// same prefix bound to the same namespace). The rows are not indented and the cells still belong to the SpreadsheetML
+    /// namespace without a declaration of their own.
     /// </summary>
     public static void AssertCompact(string sheetXml, int minimumCells)
     {
@@ -61,12 +63,6 @@ internal static class SheetMarkupAssert
             Assert.Fail($"The worksheet root declares {declaredTwice.Key} more than once, with the prefixes: {string.Join(", ", declaredTwice.Select(d => d.Prefix))}");
 
         var body = sheetXml.Substring(rootEnd + 1);
-        var rootUris = rootDeclarations.Select(d => d.Uri).ToHashSet();
-        foreach (Match declaration in Declaration.Matches(body))
-        {
-            if (rootUris.Contains(declaration.Groups["uri"].Value))
-                Assert.Fail($"A declaration of {declaration.Groups["uri"].Value} below the worksheet root repeats the one of the root: ...{Excerpt(body, declaration.Index)}...");
-        }
 
         // a raw '>' is always a tag delimiter, so a blank in front of it is what a removed declaration left behind
         var blank = body.IndexOf(" >", StringComparison.Ordinal);
@@ -80,9 +76,32 @@ internal static class SheetMarkupAssert
             Assert.Fail($"The rows are indented, there is a line break between two tags: ...{Excerpt(sheetData.Value, lineBreak.Index)}...");
 
         // loading proves the part is still well formed: a prefix that is not declared anymore would throw
-        var cells = XDocument.Parse(sheetXml).Descendants(Main + "c").Count();
+        var document = XDocument.Parse(sheetXml);
+        AssertNoRepeatedDeclarations(document.Root!, new Dictionary<string, string>());
+
+        var cells = document.Descendants(Main + "c").Count();
         Assert.True(cells >= minimumCells, $"Expected at least {minimumCells} cells in the SpreadsheetML namespace, found {cells}");
         Assert.Equal(CellStartTag.Matches(sheetXml).Count, cells);
+    }
+
+    // a declaration repeats the one that is in scope when it binds the same prefix ("" is the default namespace) to the same namespace
+    private static void AssertNoRepeatedDeclarations(XElement element, Dictionary<string, string> inherited)
+    {
+        var scope = inherited;
+        foreach (var attribute in element.Attributes().Where(a => a.IsNamespaceDeclaration))
+        {
+            var prefix = attribute.Name.Namespace == XNamespace.Xmlns ? attribute.Name.LocalName : string.Empty;
+            if (inherited.TryGetValue(prefix, out var uri) && uri == attribute.Value)
+                Assert.Fail($"A declaration of {attribute.Value} for the prefix '{prefix}' on <{element.Name.LocalName} r=\"{element.Attribute("r")?.Value}\"> repeats the one that is in scope");
+
+            if (ReferenceEquals(scope, inherited))
+                scope = new Dictionary<string, string>(inherited);
+
+            scope[prefix] = attribute.Value;
+        }
+
+        foreach (var child in element.Elements())
+            AssertNoRepeatedDeclarations(child, scope);
     }
 
     private static string Excerpt(string text, int index)

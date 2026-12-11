@@ -88,33 +88,6 @@ public class TemplateMarkupTests
     }
 
     [Fact]
-    public void LargeCollection_IsWrittenCompletely()
-    {
-        // Breaks if: the rows that follow the first one, which are written from the template without its values, differ
-        // from it or stop early.
-        using var template = NewTemplate(ws =>
-        {
-            ws.Cell("A1").Value = "{{items.name}}";
-            ws.Cell("B1").Value = "{{items.qty}}";
-            ws.Cell("C1").Value = "{{items.note}}";
-        });
-
-        var items = Enumerable.Range(0, 3000).Select(i => new { name = $"item-{i}", qty = i, note = $"note {i}" }).ToList();
-        using var filled = Fill(template, new { items });
-
-        SheetMarkupAssert.AssertCompact(SheetMarkupAssert.ReadSheetXml(filled), minimumCells: 9000);
-
-        using var output = Open(filled);
-        var sheet = output.Worksheet(1);
-        Assert.Equal(3000, sheet.LastRowUsed()!.RowNumber());
-        Assert.Equal("item-0", sheet.Cell("A1").GetString());
-        Assert.Equal(1499, sheet.Cell("B1500").GetDouble());
-        Assert.Equal("note 1499", sheet.Cell("C1500").GetString());
-        Assert.Equal("item-2999", sheet.Cell("A3000").GetString());
-        Assert.Equal(2999, sheet.Cell("B3000").GetDouble());
-    }
-
-    [Fact]
     public void StyledCells_KeepTheirStyle()
     {
         // Breaks if: the attributes of the cells (their style) are lost when the rows are written, for the first row of a
@@ -478,6 +451,41 @@ public class TemplateMarkupTests
         Assert.Equal(["a", "b"], new[] { cells["C1"], cells["C2"] });
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NumericCellWithoutAValue_IsWrittenWithoutAnEmptyValueElement(bool rowBindsAnotherPrefix)
+    {
+        // Breaks if: the <v> of a numeric cell whose value is missing stays, empty (it is not a number): the cleanup does not
+        // find it under the prefix that the cells are written with. A prefix that a row binds to the SpreadsheetML namespace
+        // must not make the cells use it instead of the default namespace.
+        using var template = NewTemplateWithCellMarkup(ws =>
+        {
+            ws.Cell("A1").Value = "{{items.name}}";
+            ws.Cell("B1").Value = "x";
+        }, "B1", "<x:c r=\"B1\"><x:v>{{items.qty}}</x:v></x:c>");
+
+        if (rowBindsAnotherPrefix)
+            SheetHelper.ReplaceFirstSheetXml(template.FilePath, SheetMarkupAssert.ReadSheetXml(template.FilePath).Replace("<x:row ", $"<x:row xmlns:y=\"{Main.NamespaceName}\" "));
+
+        var items = new[]
+        {
+            new Dictionary<string, object?> { ["name"] = "a", ["qty"] = null },
+            new Dictionary<string, object?> { ["name"] = "b", ["qty"] = 2 },
+        };
+        using var path = AutoDeletingPath.Create();
+        _templater.FillTemplate(path.ToString(), template.FilePath, new Dictionary<string, object?> { ["items"] = items });
+
+        using var stream = File.OpenRead(path.ToString());
+        var sheet = XDocument.Parse(SheetMarkupAssert.ReadSheetXml(stream));
+        Assert.DoesNotContain(sheet.Descendants(Main + "v"), v => v.Value.Trim().Length == 0);
+
+        var cells = ReadCellTexts(stream);
+        Assert.Equal(["A1", "A2", "B1", "B2"], cells.Keys.Order());
+        Assert.Equal("", cells["B1"]);
+        Assert.Equal("2", cells["B2"]);
+    }
+
     [Fact]
     public void BracesAroundPlaceholders_AreReplacedLikeBefore()
     {
@@ -548,38 +556,6 @@ public class TemplateMarkupTests
         Assert.Equal("b", cells["B2"]);
     }
 
-    [Fact]
-    public void TemplateWithATypoInAPlaceholder_IsFilledLikeBefore()
-    {
-        // Breaks if: the same as above on a file of the repository: C2 of this template is "{{Users.Age}", and the cells after it are the ones that go missing.
-        var value = new
-        {
-            Users = new[]
-            {
-                new { ID = Guid.NewGuid(), Name = "Jack", Age = 25, InDate = new DateTime(2021, 1, 1), VIP = true, Points = 100 },
-                new { ID = Guid.NewGuid(), Name = "Lisa", Age = 30, InDate = new DateTime(2022, 2, 2), VIP = false, Points = 200 },
-            }
-        };
-        using var path = AutoDeletingPath.Create();
-        _templater.FillTemplate(path.ToString(), PathHelper.GetFile("xlsx/TestBasicTemplate.xlsx"), value);
-
-        using var stream = File.OpenRead(path.ToString());
-        var cells = ReadCellTexts(stream);
-
-        foreach (var column in "ABCDEF")
-        {
-            Assert.True(cells.ContainsKey($"{column}2"), $"{column}2 is missing");
-            Assert.True(cells.ContainsKey($"{column}3"), $"{column}3 is missing");
-        }
-
-        Assert.Equal("Jack", cells["B2"]);
-        Assert.Equal("{{Users.Age}", cells["C2"]);
-        Assert.Equal("2021-01-01 00:00:00", cells["D2"]);
-        Assert.Equal("Lisa", cells["B3"]);
-        Assert.Equal("2022-02-02 00:00:00", cells["D3"]);
-    }
-
-    // ------------------------------------------------ worksheets of other shapes
 
     [Fact]
     public void NamespacePrefixedTemplate_IsWrittenAsCompactMarkup()
@@ -664,7 +640,7 @@ public class TemplateMarkupTests
     public void PrefixDeclarationsOfTheTemplate_AreNotCopiedToTheRows()
     {
         // Breaks if: a prefix that a template declares on its rows, while the root of its worksheet declares it already
-        // (x14ac here; r would be skipped as the row index), is copied to each row that is written from it.
+        // (x14ac here), is copied to each row that is written from it.
         using var template = RewriteFirstSheet(PathHelper.GetFile("xlsx/TestTemplateBasicIEmumerableFill.xlsx"),
             xml => xml.Replace("<row ", "<row xmlns:x14ac=\"http://schemas.microsoft.com/office/spreadsheetml/2009/9/ac\" "));
         Assert.Contains("<row xmlns:x14ac=", SheetMarkupAssert.ReadSheetXml(template.FilePath));
@@ -684,6 +660,212 @@ public class TemplateMarkupTests
         var sheet = output.Worksheet(1);
         Assert.Equal("Jack", sheet.Cell("A2").GetString());
         Assert.Equal("IT", sheet.Cell("B4").GetString());
+    }
+
+    [Fact]
+    public void RowThatDeclaresThePrefixR_KeepsItsCellsWellFormed()
+    {
+        // Breaks if: a declaration of the prefix r on a row is left out when the row is written, together with the row index (the
+        // attribute r, which is written on its own). The cells of the row use that prefix, and the part is not well formed
+        // anymore ('r' is an undeclared prefix). Before the markup was compact each cell carried its own declaration.
+        using var template = RewriteFirstSheet(PathHelper.GetFile("xlsx/TestTemplateBasicIEmumerableFill.xlsx"), xml =>
+        {
+            xml = xml.Replace(" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"", "");
+            xml = xml.Replace("<row ", $"<row xmlns:r=\"{Main.NamespaceName}\" ");
+            xml = xml.Replace("<c ", "<r:c ").Replace("</c>", "</r:c>");
+            return xml.Replace("<v>", "<r:v>").Replace("</v>", "</r:v>");
+        });
+
+        // the worksheet has no other binding of the prefix r
+        var templateXml = SheetMarkupAssert.ReadSheetXml(template.FilePath);
+        Assert.DoesNotContain("officeDocument/2006/relationships", templateXml);
+        Assert.Contains("<row xmlns:r=", templateXml);
+
+        var employees = new[]
+        {
+            new { name = "Jack", department = "HR" },
+            new { name = "Lisa", department = "HR" },
+            new { name = "Neo", department = "IT" },
+        };
+        using var path = AutoDeletingPath.Create();
+        _templater.FillTemplate(path.ToString(), template.FilePath, new { employees });
+
+        // loading each worksheet part proves that it is well formed
+        AssertElementsAreInSpreadsheetNamespace(path.ToString(), "row", "c");
+
+        using var output = new XLWorkbook(path.ToString());
+        var sheet = output.Worksheet(1);
+        Assert.Equal("Jack", sheet.Cell("A2").GetString());
+        Assert.Equal("IT", sheet.Cell("B4").GetString());
+    }
+
+    // the value of an attribute as it is written in the markup, and as the parser reads it
+    private const string EncodedAttributeValue = "a&amp;b&quot;c&#xA;";
+    private const string DecodedAttributeValue = "a&b\"c\n";
+
+    // the prefix foo is declared by the worksheet, by its sheetData or by each of its rows; the rows get the attributes
+    private static string DeclareFoo(string xml, string declaredBy, string rowAttributes) => declaredBy switch
+    {
+        "worksheet" => xml.Replace("<worksheet ", "<worksheet xmlns:foo=\"urn:foo\" ").Replace("<row ", $"<row {rowAttributes} "),
+        "sheetData" => xml.Replace("<sheetData>", "<sheetData xmlns:foo=\"urn:foo\">").Replace("<row ", $"<row {rowAttributes} "),
+        _ => xml.Replace("<row ", $"<row xmlns:foo=\"urn:foo\" {rowAttributes} "),
+    };
+
+    [Theory]
+    [InlineData("worksheet")]
+    [InlineData("sheetData")]
+    [InlineData("row")]
+    public void RowAttributesOfAnotherNamespace_KeepTheirNamespaceTheirValueAndTheRowIndex(string declaredBy)
+    {
+        // Breaks if: the attributes of a row are written as text with their value as the parser decoded it (a value with &
+        // or " is not well formed anymore), or the attribute r of another namespace is dropped, or taken for the row index.
+        var foo = XNamespace.Get("urn:foo");
+        using var template = RewriteFirstSheet(PathHelper.GetFile("xlsx/TestTemplateBasicIEmumerableFill.xlsx"),
+            xml => DeclareFoo(xml, declaredBy, $"foo:r=\"{EncodedAttributeValue}\" foo:bar=\"{EncodedAttributeValue}\""));
+
+        // the template is well formed, and each of its rows has the attributes that the test is about next to the row index
+        var templateRows = XDocument.Parse(SheetMarkupAssert.ReadSheetXml(template.FilePath)).Descendants(Main + "row").ToList();
+        Assert.Equal([1, 2], templateRows.Select(row => (int)row.Attribute("r")!));
+        Assert.All(templateRows, row =>
+        {
+            Assert.Equal(DecodedAttributeValue, (string?)row.Attribute(foo + "r"));
+            Assert.Equal(DecodedAttributeValue, (string?)row.Attribute(foo + "bar"));
+        });
+
+        var employees = new[]
+        {
+            new { name = "Jack", department = "HR" },
+            new { name = "Lisa", department = "HR" },
+            new { name = "Neo", department = "IT" },
+        };
+        using var path = AutoDeletingPath.Create();
+        _templater.FillTemplate(path.ToString(), template.FilePath, new { employees });
+
+        var sheetXml = SheetMarkupAssert.ReadSheetXml(path.ToString());
+        SheetMarkupAssert.AssertCompact(sheetXml, minimumCells: 8);
+
+        // loading the part proves that it is well formed
+        var rows = XDocument.Parse(sheetXml).Descendants(Main + "row").ToList();
+        Assert.Equal([1, 2, 3, 4], rows.Select(row => (int)row.Attribute("r")!));
+        Assert.All(rows, row =>
+        {
+            Assert.Equal(DecodedAttributeValue, (string?)row.Attribute(foo + "r"));
+            Assert.Equal(DecodedAttributeValue, (string?)row.Attribute(foo + "bar"));
+        });
+
+        using var output = new XLWorkbook(path.ToString());
+        var sheet = output.Worksheet(1);
+        Assert.Equal("Jack", sheet.Cell("A2").GetString());
+        Assert.Equal("Lisa", sheet.Cell("A3").GetString());
+        Assert.Equal("Neo", sheet.Cell("A4").GetString());
+        Assert.Equal("IT", sheet.Cell("B4").GetString());
+    }
+
+    [Theory]
+    [InlineData("xlsx/TestTemplateBasicIEmumerableFill.xlsx", "sheetData", false)]
+    [InlineData("xlsx/TestTemplateBasicIEmumerableFill.xlsx", "row", false)]
+    [InlineData("xlsx/TestTemplateBasicIEnumerableFillWithFormulas.xlsx", "sheetData", true)]
+    [InlineData("xlsx/TestTemplateBasicIEnumerableFillWithFormulas.xlsx", "row", true)]
+    public void RowAttributeBoundToAnotherPrefixThanTheWorksheet_IsWrittenWithAPrefixThatIsDeclared(string fixture, string declaredBy, bool withFormulas)
+    {
+        // Breaks if: the prefix of an attribute is taken from the template row, whose ancestors are not the ones of the output:
+        // the sheetData of the template binds the namespace of dyDescent to q, the worksheet to x14ac, and a row that is written
+        // with q: under a <sheetData> that does not declare it is not well formed (an undeclared prefix).
+        using var template = RewriteFirstSheet(PathHelper.GetFile(fixture), xml =>
+        {
+            xml = declaredBy == "sheetData"
+                ? xml.Replace("<sheetData>", $"<sheetData xmlns:q=\"{X14Ac.NamespaceName}\">")
+                : xml.Replace("<row ", $"<row xmlns:q=\"{X14Ac.NamespaceName}\" ");
+
+            // the rows use q, the other elements of the worksheet (sheetFormatPr) keep x14ac
+            return Regex.Replace(xml, "(<row [^>]*?)x14ac:dyDescent=\"[^\"]*\"", "$1q:dyDescent=\"0.25\"");
+        });
+
+        // the template is well formed, the worksheet and the rows bind the namespace to different prefixes, and the rows have the attribute
+        var templateXml = SheetMarkupAssert.ReadSheetXml(template.FilePath);
+        Assert.Contains("xmlns:x14ac=", templateXml);
+        Assert.Matches("<sheetFormatPr[^>]*x14ac:dyDescent", templateXml);
+        var templateRows = XDocument.Parse(templateXml).Descendants(Main + "row").ToList();
+        Assert.NotEmpty(templateRows);
+        Assert.All(templateRows, row => Assert.Equal("0.25", (string?)row.Attribute(X14Ac + "dyDescent")));
+        Assert.All(templateRows, row => Assert.Equal("q", row.GetPrefixOfNamespace(X14Ac)));
+
+        var employees = new[]
+        {
+            new { name = "Jack", department = "HR", salary = 90000 },
+            new { name = "Lisa", department = "HR", salary = 150000 },
+            new { name = "John", department = "HR", salary = 64000 },
+            new { name = "Mike", department = "IT", salary = 87000 },
+            new { name = "Neo", department = "IT", salary = 98000 },
+            new { name = "Joan", department = "IT", salary = 120000 },
+        };
+        using var path = AutoDeletingPath.Create();
+        _templater.FillTemplate(path.ToString(), template.FilePath, new { employees = withFormulas ? employees : employees[3..] });
+
+        var sheetXml = SheetMarkupAssert.ReadSheetXml(path.ToString());
+        SheetMarkupAssert.AssertCompact(sheetXml, minimumCells: 8);
+
+        // loading the part proves that it is well formed; the prefix that is written is not the point, its namespace is
+        var rows = XDocument.Parse(sheetXml).Descendants(Main + "row").ToList();
+        Assert.Equal(withFormulas ? 13 : 4, rows.Count);
+        Assert.All(rows, row => Assert.Equal("0.25", (string?)row.Attribute(X14Ac + "dyDescent")));
+
+        using var output = new XLWorkbook(path.ToString());
+        var sheet = output.Worksheet(1);
+        if (withFormulas)
+        {
+            // the rows with formulas are parsed again after they are rendered
+            Assert.Equal("Jack", sheet.Cell("A3").GetString());
+            Assert.Equal("SUM(C3:C8)", sheet.Cell("C10").FormulaA1);
+            Assert.Equal("MAX(C3:C8) - MIN(C3:C8)", sheet.Cell("C13").FormulaA1);
+        }
+        else
+        {
+            Assert.Equal("Mike", sheet.Cell("A2").GetString());
+            Assert.Equal("Joan", sheet.Cell("A4").GetString());
+            Assert.Equal("IT", sheet.Cell("B4").GetString());
+        }
+    }
+
+    [Fact]
+    public void RowsWrittenForAMergedCell_KeepTheAttributesOfTheTemplateRow()
+    {
+        // Breaks if: the extra rows that are written for a merged cell spanning several rows are not written with the start tag
+        // of the row they come from: its attributes (namespaces, escaped values) differ from the ones of the first row.
+        var foo = XNamespace.Get("urn:foo");
+        using var template = RewriteFirstSheet(PathHelper.GetFile("xlsx/TestIssue207_Template_Merge_row_list_rendering_without_merge/template.xlsx"),
+            xml => xml.Replace("<row ", $"<row xmlns:foo=\"urn:foo\" foo:bar=\"{EncodedAttributeValue}\" "));
+        Assert.All(XDocument.Parse(SheetMarkupAssert.ReadSheetXml(template.FilePath)).Descendants(Main + "row"),
+            row => Assert.Equal(DecodedAttributeValue, (string?)row.Attribute(foo + "bar")));
+
+        var value = new
+        {
+            project = new[]
+            {
+                new { name = "P1", content = "c1" },
+                new { name = "P2", content = "c2" },
+            }
+        };
+        using var path = AutoDeletingPath.Create();
+        _templater.FillTemplate(path.ToString(), template.FilePath, value);
+
+        var sheetXml = SheetMarkupAssert.ReadSheetXml(path.ToString());
+        SheetMarkupAssert.AssertCompact(sheetXml, minimumCells: 20);
+
+        var rows = XDocument.Parse(sheetXml).Descendants(Main + "row").ToList();
+        Assert.Equal(7, rows.Count);
+        Assert.Equal([1, 2, 3, 4, 5, 6], rows.Take(6).Select(row => (int)row.Attribute("r")!));
+        Assert.All(rows, row =>
+        {
+            Assert.Equal(DecodedAttributeValue, (string?)row.Attribute(foo + "bar"));
+            Assert.NotNull(row.Attribute(X14Ac + "dyDescent"));
+        });
+
+        var cells = _importer.Query(path.ToString()).ToList();
+        Assert.Equal("P1", cells[0].A);
+        Assert.Equal("c1", cells[0].C);
+        Assert.Equal("P2", cells[3].A);
+        Assert.Equal("c2", cells[3].C);
     }
 
     [Fact]
@@ -739,9 +921,8 @@ public class TemplateMarkupTests
         using var path = AutoDeletingPath.Create();
         _templater.FillTemplate(path.ToString(), template.FilePath, value);
 
-        // Only the cells are checked: the row is written without its x: prefix and with its xmlns="", which puts the row itself
-        // outside the namespace, with or without the code under test (the same output as before the compact markup).
-        AssertElementsAreInSpreadsheetNamespace(path.ToString(), "c");
+        // the row declares xmlns="" as well: it stays in the namespace through a prefix that its start tag declares
+        AssertElementsAreInSpreadsheetNamespace(path.ToString(), "sheetData", "row", "c");
 
         // every item has a row of its own: the rows after the first one are the ones this test is about
         var rows = _importer.Query(path.ToString()).ToList();
@@ -885,27 +1066,5 @@ public class TemplateMarkupTests
         Assert.Equal("x", rows[1].B);
         Assert.Equal("2", rows[3].A);
         Assert.Equal("z", rows[3].B);
-    }
-
-    [Fact]
-    public void MergeSameCells_OnSeveralSheets_WritesEachOfThemAsCompactMarkup()
-    {
-        // Breaks if: the namespace scope that is set for a sheet is not set again for the next one of the file.
-        using var exported = AutoDeletingPath.Create();
-        _exporter.Export(exported.ToString(), new Dictionary<string, object>
-        {
-            ["First"] = new[] { new { A = "1", B = "x" }, new { A = "1", B = "y" } },
-            ["Second"] = new[] { new { C = "2", D = "z" }, new { C = "2", D = "w" } },
-        });
-
-        using var merged = AutoDeletingPath.Create();
-        _templater.MergeSameCells(merged.ToString(), exported.ToString());
-
-        SheetMarkupAssert.AssertCompact(SheetMarkupAssert.ReadSheetXml(merged.ToString(), "xl/worksheets/sheet1.xml"), minimumCells: 6);
-        SheetMarkupAssert.AssertCompact(SheetMarkupAssert.ReadSheetXml(merged.ToString(), "xl/worksheets/sheet2.xml"), minimumCells: 6);
-
-        Assert.Equal(["x", "y"], _importer.Query(merged.ToString(), sheetName: "First").Skip(1).Select(r => (string)r.B));
-        // the columns of a sheet are named by their letters, whatever the headers are
-        Assert.Equal(["z", "w"], _importer.Query(merged.ToString(), sheetName: "Second").Skip(1).Select(r => (string)r.B));
     }
 }

@@ -11,12 +11,17 @@ internal partial class OpenXmlTemplate
 #endif
     };
 
+    // TemplateRegex finds the placeholders in the text of a rendered row, and a row has no line breaks between its cells. An
+    // expression has no '<', '>' or line break in it: it stops at the markup, or a "{{" without a "}}" would run on to the "}}"
+    // of a later cell and take the cells in between with it. The pattern is the unrolled form of \{\{([^<>\n]*?)\}\}: it ends
+    // at the first "}}" in the same way (a single '}' belongs to the expression), but the regex engine runs it faster than the
+    // lazy loop. The declaration for NET and the one for netstandard2.0 below must stay identical: the tests do not run on the latter.
 #if NET
     [GeneratedRegex("(?<={{).*?(?=}})")] private static partial Regex ExpressionRegex();
     private static readonly Regex IsExpressionRegex = ExpressionRegex();
     [GeneratedRegex("([A-Z]+)([0-9]+)")] private static partial Regex CellRegexImpl();
     private static readonly Regex CellRegex = CellRegexImpl();
-    [GeneratedRegex(@"\{\{(.*?)\}\}")] private static partial Regex TemplateRegexImpl();
+    [GeneratedRegex(@"\{\{([^<>\n}]*(?:\}(?!\})[^<>\n}]*)*)\}\}")] private static partial Regex TemplateRegexImpl();
     private static readonly Regex TemplateRegex = TemplateRegexImpl();
     [GeneratedRegex(@".*?\{\{.*?\}\}.*?")] private static partial Regex NonTemplateRegexImpl();
     private static readonly Regex NonTemplateRegex = NonTemplateRegexImpl();
@@ -25,7 +30,7 @@ internal partial class OpenXmlTemplate
 #else
     private static readonly Regex IsExpressionRegex = new("(?<={{).*?(?=}})", RegexOptions.Compiled);
     private static readonly Regex CellRegex = new("([A-Z]+)([0-9]+)", RegexOptions.Compiled);
-    private static readonly Regex TemplateRegex = new(@"\{\{(.*?)\}\}", RegexOptions.Compiled);
+    private static readonly Regex TemplateRegex = new(@"\{\{([^<>\n}]*(?:\}(?!\})[^<>\n}]*)*)\}\}", RegexOptions.Compiled);
     private static readonly Regex NonTemplateRegex = new(@".*?\{\{.*?\}\}.*?", RegexOptions.Compiled);
     private static readonly Regex EmptyVTagRegex = new(@"<(?:x:)?v>\s*</(?:x:)?v>", RegexOptions.Compiled);
 #endif

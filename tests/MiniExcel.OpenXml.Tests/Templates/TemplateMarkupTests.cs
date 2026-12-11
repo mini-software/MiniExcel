@@ -383,6 +383,202 @@ public class TemplateMarkupTests
         Assert.Equal("c2", cells[3].C);
     }
 
+    private static Dictionary<string, string> ReadCellTexts(Stream xlsx)
+    {
+        // loading proves the part is well formed
+        var sheet = XDocument.Parse(SheetMarkupAssert.ReadSheetXml(xlsx));
+        return sheet.Descendants(Main + "c").ToDictionary(
+            c => c.Attribute("r")!.Value,
+            c => string.Concat(c.Descendants().Where(e => e.Name == Main + "t" || e.Name == Main + "v").Select(e => e.Value)));
+    }
+
+    // a template written by ClosedXML (its worksheet uses the x: prefix) in which one cell is replaced by the given markup
+    private static AutoDeletingPath NewTemplateWithCellMarkup(Action<IXLWorksheet> build, string cellReference, string cellMarkup)
+    {
+        using var xlsx = NewTemplate(build);
+        var template = AutoDeletingPath.Create();
+        File.WriteAllBytes(template.FilePath, xlsx.ToArray());
+
+        var sheetXml = SheetMarkupAssert.ReadSheetXml(template.FilePath);
+        var rewritten = Regex.Replace(sheetXml, $"<x:c r=\"{cellReference}\"[^>]*>.*?</x:c>", _ => cellMarkup);
+        Assert.NotEqual(sheetXml, rewritten);
+        SheetHelper.ReplaceFirstSheetXml(template.FilePath, rewritten);
+        return template;
+    }
+
+    [Fact]
+    public void UnterminatedPlaceholder_DoesNotSwallowTheCellsAfterIt()
+    {
+        // Breaks if: "{{items.qty}" (a typo) is matched up to the "}}" of a later cell of the row. The cell with the typo then loses its text and the cell after it is dropped.
+        using var template = NewTemplate(ws =>
+        {
+            ws.Cell("A1").Value = "{{items.name}}";
+            ws.Cell("B1").Value = "{{items.qty}";
+            ws.Cell("C1").Value = "{{items.name}}";
+        });
+
+        var items = new[] { new { name = "a", qty = 1 }, new { name = "b", qty = 2 } };
+        using var filled = Fill(template, new Dictionary<string, object?> { ["items"] = items });
+
+        var cells = ReadCellTexts(filled);
+        Assert.Equal(["A1", "A2", "B1", "B2", "C1", "C2"], cells.Keys.Order());
+        Assert.Equal("a", cells["A1"]);
+        Assert.Equal("{{items.qty}", cells["B1"]);
+        Assert.Equal("a", cells["C1"]);
+        Assert.Equal("b", cells["A2"]);
+        Assert.Equal("", cells["B2"]);
+        Assert.Equal("b", cells["C2"]);
+    }
+
+    [Fact]
+    public void NullItemInACollection_IsFilledLikeBefore()
+    {
+        // Breaks if: the placeholders of the row of a null item, which are removed on a code path of their own, are found with a pattern that runs over the markup: the cell with the typo takes the cell after it with it. The null item comes first on purpose: the rows after the first one are made from a copy of the template row in which the cells without a "}}" are already emptied, so only the first row still holds the typo.
+        using var template = NewTemplate(ws =>
+        {
+            ws.Cell("A1").Value = "{{items.name}}";
+            ws.Cell("B1").Value = "{{items.qty}";
+            ws.Cell("C1").Value = "{{items.name}}";
+        });
+
+        var items = new List<Dictionary<string, object?>?>
+        {
+            null,
+            new() { ["name"] = "a", ["qty"] = 1 },
+            new() { ["name"] = "b", ["qty"] = 2 },
+        };
+        using var filled = Fill(template, new Dictionary<string, object?> { ["items"] = items });
+
+        var cells = ReadCellTexts(filled);
+        Assert.Equal(["A1", "A2", "A3", "B1", "B2", "B3", "C1", "C2", "C3"], cells.Keys.Order());
+        Assert.Equal(["", "a", "b"], new[] { cells["A1"], cells["A2"], cells["A3"] });
+        Assert.Equal(["{{items.qty}", "", ""], new[] { cells["B1"], cells["B2"], cells["B3"] });
+        Assert.Equal(["", "a", "b"], new[] { cells["C1"], cells["C2"], cells["C3"] });
+    }
+
+    [Fact]
+    public void NumericCellWithAnUnterminatedPlaceholder_DoesNotSwallowTheCellsAfterIt()
+    {
+        // Breaks if: the text of a <v> element is not kept apart from the cells after it: the unterminated "{{items.qty}" runs on to the "}}" of the next cell, and the part is not well formed anymore (a <v> that is closed by a </t>).
+        using var template = NewTemplateWithCellMarkup(ws =>
+        {
+            ws.Cell("A1").Value = "{{items.name}}";
+            ws.Cell("B1").Value = "x";
+            ws.Cell("C1").Value = "{{items.name}}";
+        }, "B1", "<x:c r=\"B1\"><x:v>{{items.qty}</x:v></x:c>");
+
+        var items = new[] { new { name = "a", qty = 1 }, new { name = "b", qty = 2 } };
+        using var path = AutoDeletingPath.Create();
+        _templater.FillTemplate(path.ToString(), template.FilePath, new Dictionary<string, object?> { ["items"] = items });
+
+        using var stream = File.OpenRead(path.ToString());
+        var cells = ReadCellTexts(stream);
+        Assert.Equal(["A1", "A2", "B1", "B2", "C1", "C2"], cells.Keys.Order());
+        Assert.Equal("{{items.qty}", cells["B1"]);
+        Assert.Equal(["a", "b"], new[] { cells["C1"], cells["C2"] });
+    }
+
+    [Fact]
+    public void BracesAroundPlaceholders_AreReplacedLikeBefore()
+    {
+        using var template = NewTemplate(ws =>
+        {
+            ws.Cell("A1").Value = "{{items.name}}}";
+            ws.Cell("B1").Value = "{{{items.name}}";
+            ws.Cell("C1").Value = "x {{items.name}} y {{items.qty}}";
+            ws.Cell("D1").Value = "{{items.na}me}}";
+            ws.Cell("E1").Value = "{{items.name}}}}";
+            ws.Cell("F1").Value = "{{items.name}} and {{items.qty}x}}";
+            ws.Cell("G1").Value = "{{items.\nname}}";
+        });
+
+        var items = new[] { new { name = "a", qty = 1 }, new { name = "b", qty = 2 } };
+        using var filled = Fill(template, new Dictionary<string, object?> { ["items"] = items });
+
+        var cells = ReadCellTexts(filled);
+        Assert.Equal(["a}", "b}"], new[] { cells["A1"], cells["A2"] });
+        Assert.Equal(["", ""], new[] { cells["B1"], cells["B2"] });
+        Assert.Equal(["x a y 1", "x b y 2"], new[] { cells["C1"], cells["C2"] });
+        Assert.Equal(["", ""], new[] { cells["D1"], cells["D2"] });
+        Assert.Equal(["a}}", "b}}"], new[] { cells["E1"], cells["E2"] });
+        Assert.Equal(["a and ", "b and "], new[] { cells["F1"], cells["F2"] });
+        Assert.Equal(["{{items.\nname}}", ""], new[] { cells["G1"], cells["G2"] });
+    }
+
+    [Fact]
+    public void LoneDoubleBrace_DoesNotSwallowTheCellsAfterIt()
+    {
+        // Breaks if: "{{" in the text of a cell is matched up to the "}}" of a later cell of the row. The markup in between is
+        // replaced together with the expression, and the part is left with unbalanced tags (it is not well formed anymore).
+        using var template = NewTemplate(ws =>
+        {
+            ws.Cell("A1").Value = "use {{ to open";
+            ws.Cell("B1").Value = "{{items.qty}}";
+        });
+
+        var items = new[] { new { qty = 1 }, new { qty = 2 } };
+        using var filled = Fill(template, new Dictionary<string, object?> { ["items"] = items });
+
+        var cells = ReadCellTexts(filled);
+        Assert.Equal(["A1", "A2", "B1", "B2"], cells.Keys.Order());
+        Assert.Equal("use {{ to open", cells["A1"]);
+        Assert.Equal("1", cells["B1"]);
+        Assert.Equal("2", cells["B2"]);
+    }
+
+    [Fact]
+    public void PlaceholderSplitOverTextRuns_IsNotReplacedAcrossTheRuns()
+    {
+        // Breaks if: an expression that starts in one run of an inline rich text cell is matched to its end in the next run,
+        // and the markup between the two is replaced together with it: the text of the cell is lost.
+        using var template = NewTemplateWithCellMarkup(ws =>
+        {
+            ws.Cell("A1").Value = "to be replaced";
+            ws.Cell("B1").Value = "{{items.name}}";
+        }, "A1", "<x:c r=\"A1\" t=\"inlineStr\"><x:is><x:r><x:t>{{items.</x:t></x:r><x:r><x:t>name}}</x:t></x:r></x:is></x:c>");
+
+        var items = new[] { new { name = "a" }, new { name = "b" } };
+        using var path = AutoDeletingPath.Create();
+        _templater.FillTemplate(path.ToString(), template.FilePath, new Dictionary<string, object?> { ["items"] = items });
+
+        using var stream = File.OpenRead(path.ToString());
+        var cells = ReadCellTexts(stream);
+        Assert.Equal("{{items.name}}", cells["A1"]);
+        Assert.Equal("a", cells["B1"]);
+        Assert.Equal("b", cells["B2"]);
+    }
+
+    [Fact]
+    public void TemplateWithATypoInAPlaceholder_IsFilledLikeBefore()
+    {
+        // Breaks if: the same as above on a file of the repository: C2 of this template is "{{Users.Age}", and the cells after it are the ones that go missing.
+        var value = new
+        {
+            Users = new[]
+            {
+                new { ID = Guid.NewGuid(), Name = "Jack", Age = 25, InDate = new DateTime(2021, 1, 1), VIP = true, Points = 100 },
+                new { ID = Guid.NewGuid(), Name = "Lisa", Age = 30, InDate = new DateTime(2022, 2, 2), VIP = false, Points = 200 },
+            }
+        };
+        using var path = AutoDeletingPath.Create();
+        _templater.FillTemplate(path.ToString(), PathHelper.GetFile("xlsx/TestBasicTemplate.xlsx"), value);
+
+        using var stream = File.OpenRead(path.ToString());
+        var cells = ReadCellTexts(stream);
+
+        foreach (var column in "ABCDEF")
+        {
+            Assert.True(cells.ContainsKey($"{column}2"), $"{column}2 is missing");
+            Assert.True(cells.ContainsKey($"{column}3"), $"{column}3 is missing");
+        }
+
+        Assert.Equal("Jack", cells["B2"]);
+        Assert.Equal("{{Users.Age}", cells["C2"]);
+        Assert.Equal("2021-01-01 00:00:00", cells["D2"]);
+        Assert.Equal("Lisa", cells["B3"]);
+        Assert.Equal("2022-02-02 00:00:00", cells["D3"]);
+    }
+
     // ------------------------------------------------ worksheets of other shapes
 
     [Fact]
@@ -465,8 +661,35 @@ public class TemplateMarkupTests
     }
 
     [Fact]
+    public void PrefixDeclarationsOfTheTemplate_AreNotCopiedToTheRows()
+    {
+        // Breaks if: a prefix that a template declares on its rows, while the root of its worksheet declares it already
+        // (x14ac here; r would be skipped as the row index), is copied to each row that is written from it.
+        using var template = RewriteFirstSheet(PathHelper.GetFile("xlsx/TestTemplateBasicIEmumerableFill.xlsx"),
+            xml => xml.Replace("<row ", "<row xmlns:x14ac=\"http://schemas.microsoft.com/office/spreadsheetml/2009/9/ac\" "));
+        Assert.Contains("<row xmlns:x14ac=", SheetMarkupAssert.ReadSheetXml(template.FilePath));
+
+        var employees = new[]
+        {
+            new { name = "Jack", department = "HR" },
+            new { name = "Lisa", department = "HR" },
+            new { name = "Neo", department = "IT" },
+        };
+        using var path = AutoDeletingPath.Create();
+        _templater.FillTemplate(path.ToString(), template.FilePath, new { employees });
+
+        SheetMarkupAssert.AssertCompact(SheetMarkupAssert.ReadSheetXml(path.ToString()), minimumCells: 8);
+
+        using var output = new XLWorkbook(path.ToString());
+        var sheet = output.Worksheet(1);
+        Assert.Equal("Jack", sheet.Cell("A2").GetString());
+        Assert.Equal("IT", sheet.Cell("B4").GetString());
+    }
+
+    [Fact]
     public void RowThatUndeclaresTheDefaultNamespace_KeepsItsCellsInTheSpreadsheetNamespace()
     {
+        // Breaks if: the cells of a row are serialized without the declarations of the row. A cell that declares the SpreadsheetML namespace again loses the declaration as a repeat of the one of the worksheet, and moves out of it.
         using var template = RewriteFirstSheet(PathHelper.GetFile("xlsx/TestTemplateComplexWithNamespacePrefix.xlsx"), xml =>
         {
             xml = xml.Replace("<x:row ", "<x:row xmlns=\"\" ");
@@ -481,14 +704,64 @@ public class TemplateMarkupTests
         using var path = AutoDeletingPath.Create();
         _templater.MergeSameCells(path.ToString(), template.FilePath);
 
-        // the template has more than one sheet: check each worksheet part that was written
-        using var zip = ZipFile.OpenRead(path.ToString());
+        AssertElementsAreInSpreadsheetNamespace(path.ToString(), "row", "c");
+    }
+
+    [Fact]
+    public void CollectionRowsThatUndeclareTheDefaultNamespace_KeepTheirCellsInTheSpreadsheetNamespace()
+    {
+        // Breaks if: the content of the rows after the first one, which is serialized apart from the row, is serialized
+        // without the declarations of the row. The cell declares the SpreadsheetML namespace again, the declaration is
+        // dropped as a repeat of the one of the worksheet, and the cell moves out of the namespace.
+        using var template = RewriteFirstSheet(PathHelper.GetFile("xlsx/TestTemplateComplexWithNamespacePrefix.xlsx"), xml =>
+        {
+            xml = xml.Replace("<x:row ", "<x:row xmlns=\"\" ");
+            xml = xml.Replace("<x:c ", $"<c xmlns=\"{Main.NamespaceName}\" ");
+            return xml.Replace("</x:c>", "</c>");
+        });
+
+        var value = new
+        {
+            title = "FooCompany",
+            managers = new[]
+            {
+                new { name = "Jack", department = "HR" },
+                new { name = "Loan", department = "IT" }
+            },
+            employees = new[]
+            {
+                new { name = "Wade", department = "HR" },
+                new { name = "Felix", department = "HR" },
+                new { name = "Eric", department = "IT" },
+                new { name = "Keaton", department = "IT" }
+            }
+        };
+        using var path = AutoDeletingPath.Create();
+        _templater.FillTemplate(path.ToString(), template.FilePath, value);
+
+        // Only the cells are checked: the row is written without its x: prefix and with its xmlns="", which puts the row itself
+        // outside the namespace, with or without the code under test (the same output as before the compact markup).
+        AssertElementsAreInSpreadsheetNamespace(path.ToString(), "c");
+
+        // every item has a row of its own: the rows after the first one are the ones this test is about
+        var rows = _importer.Query(path.ToString()).ToList();
+        Assert.Equal(9, rows.Count);
+        Assert.Equal("Loan", rows[3].B);
+        Assert.Equal("IT", rows[3].C);
+        Assert.Equal("Keaton", rows[8].B);
+        Assert.Equal("IT", rows[8].C);
+    }
+
+    // the template has more than one sheet: check each worksheet part that was written
+    private static void AssertElementsAreInSpreadsheetNamespace(string xlsxPath, params string[] localNames)
+    {
+        using var zip = ZipFile.OpenRead(xlsxPath);
         var sheets = zip.Entries.Where(e => e.FullName.StartsWith("xl/worksheets/sheet", StringComparison.Ordinal)).ToList();
         Assert.NotEmpty(sheets);
         foreach (var sheet in sheets)
         {
             using var reader = new StreamReader(sheet.Open());
-            var elements = XDocument.Parse(reader.ReadToEnd()).Descendants().Where(e => e.Name.LocalName is "row" or "c").ToList();
+            var elements = XDocument.Parse(reader.ReadToEnd()).Descendants().Where(e => localNames.Contains(e.Name.LocalName)).ToList();
             Assert.NotEmpty(elements);
             Assert.All(elements, e => Assert.True(e.Name.Namespace == Main, $"{sheet.FullName}: <{e.Name.LocalName} r=\"{e.Attribute("r")?.Value}\"> is in the namespace '{e.Name.NamespaceName}'"));
         }

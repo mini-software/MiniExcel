@@ -11,12 +11,18 @@ internal partial class OpenXmlTemplate
 #endif
     };
 
+    // TemplateRegex finds the placeholders in the text of a rendered row, and a row has no line breaks between its cells. An
+    // expression has no '<', '>' or line break in it: it stops at the markup, or a "{{" without a "}}" would run on to the "}}"
+    // of a later cell and take the cells in between with it. The pattern is the unrolled form of \{\{([^<>\n]*?)\}\}: it ends
+    // at the first "}}" in the same way (a single '}' belongs to the expression), but the regex engine runs it faster than the
+    // lazy loop. The declaration for NET and the one for netstandard2.0 below must stay identical: the tests do not run on the latter.
+
 #if NET
     [GeneratedRegex("(?<={{).*?(?=}})")] private static partial Regex ExpressionRegex();
     private static readonly Regex IsExpressionRegex = ExpressionRegex();
     [GeneratedRegex("([A-Z]+)([0-9]+)")] private static partial Regex CellRegexImpl();
     private static readonly Regex CellRegex = CellRegexImpl();
-    [GeneratedRegex(@"\{\{(.*?)\}\}")] private static partial Regex TemplateRegexImpl();
+    [GeneratedRegex(@"\{\{([^<>\n}]*(?:\}(?!\})[^<>\n}]*)*)\}\}")] private static partial Regex TemplateRegexImpl();
     private static readonly Regex TemplateRegex = TemplateRegexImpl();
     [GeneratedRegex(@".*?\{\{.*?\}\}.*?")] private static partial Regex NonTemplateRegexImpl();
     private static readonly Regex NonTemplateRegex = NonTemplateRegexImpl();
@@ -25,7 +31,7 @@ internal partial class OpenXmlTemplate
 #else
     private static readonly Regex IsExpressionRegex = new("(?<={{).*?(?=}})", RegexOptions.Compiled);
     private static readonly Regex CellRegex = new("([A-Z]+)([0-9]+)", RegexOptions.Compiled);
-    private static readonly Regex TemplateRegex = new(@"\{\{(.*?)\}\}", RegexOptions.Compiled);
+    private static readonly Regex TemplateRegex = new(@"\{\{([^<>\n}]*(?:\}(?!\})[^<>\n}]*)*)\}\}", RegexOptions.Compiled);
     private static readonly Regex NonTemplateRegex = new(@".*?\{\{.*?\}\}.*?", RegexOptions.Compiled);
     private static readonly Regex EmptyVTagRegex = new(@"<(?:x:)?v>\s*</(?:x:)?v>", RegexOptions.Compiled);
 #endif
@@ -275,6 +281,8 @@ internal partial class OpenXmlTemplate
     {
         // TODO: Can we make this less complex?
 
+        SetRowScope(worksheet, sheetData);
+
         var conditionalFormatRanges = ParseConditionalFormatRanges(worksheet).ToList();
         var newConditionalFormatRanges = new List<ConditionalFormatRange>();
         newConditionalFormatRanges.AddRange(conditionalFormatRanges);
@@ -285,20 +293,13 @@ internal partial class OpenXmlTemplate
         var prefix = worksheet.GetPrefixOfNamespace(SpreadsheetNs);
         var fullPrefix = !string.IsNullOrEmpty(prefix) ? $"{prefix}:" : "";
 
-        var phoneticPrXml = string.Empty;
-        if (worksheet.Element(SpreadsheetNs + "phoneticPr") is { } phoneticPr)
-        {
-            phoneticPrXml = phoneticPr.ToString(SaveOptions.DisableFormatting);
-            phoneticPr.Remove();
-        }
+        // The elements that are written after the rows are taken out of the worksheet and written through the writer, which has the namespaces of the worksheet in scope: serialized on their own they would declare them again
+        var phoneticPr = worksheet.Element(SpreadsheetNs + "phoneticPr");
+        phoneticPr?.Remove();
 
         // Extract autoFilter - must be written before mergeCells and phoneticPr per ECMA-376
-        var autoFilterXml = string.Empty;
-        if (worksheet.Element(SpreadsheetNs + "autoFilter") is { } autoFilter)
-        {
-            autoFilterXml = autoFilter.ToString(SaveOptions.DisableFormatting);
-            autoFilter.Remove();
-        }
+        var autoFilter = worksheet.Element(SpreadsheetNs + "autoFilter");
+        autoFilter?.Remove();
 
         var beforeSheetData = worksheet.Element(SpreadsheetNs + "sheetData")?.ElementsBeforeSelf() ?? [];
         var afterSheetData = (worksheet.Element(SpreadsheetNs + "sheetData")?.ElementsAfterSelf() ?? []).ToList();
@@ -319,7 +320,9 @@ internal partial class OpenXmlTemplate
         var afterMergeCells = afterSheetData;
 
         await writer.WriteStartElementAsync(null, "worksheet", Schemas.SpreadsheetmlXmlMain).ConfigureAwait(false);
-        foreach (var attr in worksheet.Attributes())
+
+        // The declarations come first: an attribute whose prefix is declared further on (mc:Ignorable of a worksheet written by ClosedXML) would get a prefix of its own from the writer (p3), next to the declared one.
+        foreach (var attr in worksheet.Attributes().OrderBy(a => !a.IsNamespaceDeclaration))
         {
             var (nsPrefix, ns) = attr is { IsNamespaceDeclaration: true, Name.LocalName: not "xmlns" } 
                 ? ("xmlns", null as string) 
@@ -330,14 +333,16 @@ internal partial class OpenXmlTemplate
 
         foreach (var beforeElement in beforeSheetData)
         {
-#if NET
             await beforeElement.WriteToAsync(writer, cancellationToken).ConfigureAwait(false);
-#else
-            beforeElement.WriteTo(writer);
-#endif
         }
 
         await writer.WriteStartElementAsync(null,"sheetData", Schemas.SpreadsheetmlXmlMain).ConfigureAwait(false);
+
+        // the rows are written in the scope of the declarations of the sheetData that the worksheet does not make already
+        foreach (var declaration in _sheetDataDeclarations)
+        {
+            await writer.WriteAttributeStringAsync("xmlns", declaration.Name.LocalName, null, declaration.Value).ConfigureAwait(false);
+        }
 
         if (mergeCells)
         {
@@ -455,29 +460,11 @@ internal partial class OpenXmlTemplate
                 throw new NotSupportedException("The format of the chosen template is not currently supported.");
 
             var newRowIndex = originRowIndex + rowIndexDiff + groupingRowDiff - mergeRowCount;
-            var innerXml = string.Concat(row.Nodes());
+            var innerXml = SerializeRowContent(row);
+            var (rowStartTag, rowEndTag) = SerializeRowTags(row);
 
-            var rowXml = new StringBuilder("<");
-            if (!string.IsNullOrEmpty(prefix)) 
-                rowXml.Append($"{prefix}:");
-            
-            rowXml.Append(row.Name.LocalName);
-
-            foreach (var attr in row.Attributes())
-            {
-                if (attr is 
-                    { 
-                        Name: { LocalName: var name and not "r", Namespace: var ns }, 
-                        Value: var value 
-                    })
-                {
-                    var pfx = worksheet.GetPrefixOfNamespace(ns);
-                    var fullName = string.IsNullOrEmpty(pfx) ? name : $"{pfx}:{name}";
-                    rowXml.Append($" {fullName}=\"{value}\"");
-                }
-            }
-
-            var outerXmlOpen = new StringBuilder().Append(rowXml);
+            var rowXml = new StringBuilder(rowStartTag);
+            var outerXmlOpen = new StringBuilder(rowStartTag);
             if (rowInfo.CellIEnumerableValues is not null)
             {
                 enumrowstart = newRowIndex;
@@ -492,7 +479,7 @@ internal partial class OpenXmlTemplate
                     RowIndexDiff = rowIndexDiff,
                 };
 
-                generateCellValuesContext = await GenerateCellValuesAsync(generateCellValuesContext, prefix, writer, rowXml, mergeRowCount, isHeaderRow, rowInfo, row, groupingRowDiff, innerXml, outerXmlOpen, row, cancellationToken).ConfigureAwait(false);
+                generateCellValuesContext = await GenerateCellValuesAsync(generateCellValuesContext, rowEndTag, writer, rowXml, mergeRowCount, isHeaderRow, rowInfo, row, groupingRowDiff, innerXml, outerXmlOpen, row, cancellationToken).ConfigureAwait(false);
 
                 rowIndexDiff = generateCellValuesContext.RowIndexDiff;
                 headerDiff = generateCellValuesContext.HeaderDiff;
@@ -529,11 +516,11 @@ internal partial class OpenXmlTemplate
                     .Replace("{{$rowindex}}", newRowIndex.ToString())
                     .Replace("{{$enumrowstart}}", enumrowstart.ToString())
                     .Replace("{{$enumrowend}}", enumrowend.ToString())
-                    .Append($"</{fullPrefix}{row.Name.LocalName}>");
+                    .Append(rowEndTag);
 
                 ProcessFormulas(rowXml, newRowIndex);
                 var capturedRowXml = CaptureAndClearImageMarkers(rowXml.ToString(), _currentSheetIndex);
-                await writer.WriteRawAsync(CleanXml(capturedRowXml, prefix)).ConfigureAwait(false);
+                await writer.WriteRawAsync(capturedRowXml).ConfigureAwait(false);
 
                 //mergecells
                 if (rowInfo.RowMercells is null)
@@ -559,27 +546,19 @@ internal partial class OpenXmlTemplate
         // 0. elements of the original sheet that must come before autoFilter and mergeCells (#1077)
         foreach (var element in betweenSheetDataAndAutoFilter)
         {
-#if NET
             await element.WriteToAsync(writer, cancellationToken).ConfigureAwait(false);
-#else
-            element.WriteTo(writer);
-#endif
         }
 
         // 1. autoFilter (must come before mergeCells)
-        if (!string.IsNullOrEmpty(autoFilterXml))
+        if (autoFilter is not null)
         {
-            await writer.WriteRawAsync(CleanXml(autoFilterXml, prefix)).ConfigureAwait(false);
+            await autoFilter.WriteToAsync(writer, cancellationToken).ConfigureAwait(false);
         }
 
         // 1b. elements of the original sheet that sit between autoFilter and mergeCells
         foreach (var element in betweenAutoFilterAndMergeCells)
         {
-#if NET
             await element.WriteToAsync(writer, cancellationToken).ConfigureAwait(false);
-#else
-            element.WriteTo(writer);
-#endif
         }
 
         // 2. mergeCells
@@ -594,16 +573,18 @@ internal partial class OpenXmlTemplate
         }
 
         // 3. phoneticPr
-        if (!string.IsNullOrEmpty(phoneticPrXml))
+        if (phoneticPr is not null)
         {
-            await writer.WriteRawAsync(CleanXml(phoneticPrXml, prefix)).ConfigureAwait(false);
+            await phoneticPr.WriteToAsync(writer, cancellationToken).ConfigureAwait(false);
         }
 
         // 4. conditionalFormatting
-        if (newConditionalFormatRanges.Count != 0)
+        foreach (var conditionalFormat in newConditionalFormatRanges)
         {
-            var nodes = newConditionalFormatRanges.Select(cf => cf.Node?.ToString(SaveOptions.DisableFormatting));
-            await writer.WriteRawAsync(CleanXml(string.Join("", nodes), prefix)).ConfigureAwait(false);
+            if (conditionalFormat.Node is not { } conditionalFormatNode)
+                continue;
+
+            await conditionalFormatNode.WriteToAsync(writer, cancellationToken).ConfigureAwait(false);
         }
 
         var hasImagesForSheet = _files.Exists(file => file.SheetIndex == _currentSheetIndex && file.IsImage);
@@ -624,11 +605,7 @@ internal partial class OpenXmlTemplate
                 }
             }
 
-#if NET
             await afterElement.WriteToAsync(writer, cancellationToken).ConfigureAwait(false);
-#else
-            afterElement.WriteTo(writer);
-#endif
         }
 
         if (shouldWriteDrawing && !drawingWritten)
@@ -643,7 +620,7 @@ internal partial class OpenXmlTemplate
     [CreateSyncVersion]
     private async Task<GenerateCellValuesContext> GenerateCellValuesAsync(
         GenerateCellValuesContext generateCellValuesContext, 
-        string? endPrefix,
+        string rowEndTag,
         XmlWriter writer,
         StringBuilder rowXml, 
         int mergeRowCount, 
@@ -686,14 +663,13 @@ internal partial class OpenXmlTemplate
         foreach (var item in rowInfo.CellIEnumerableValues)
         {
             iEnumerableIndex++;
-            var closingTag = !string.IsNullOrEmpty(endPrefix) ? $"{endPrefix}:" : "";
 
             rowXml.Clear()
                 .Append(outerXmlOpen)
                 .Append($@" r=""{newRowIndex}"">")
                 .Append(innerXml)
                 .Replace("{{$rowindex}}", newRowIndex.ToString())
-                .Append($"</{closingTag}{row.Name.LocalName}>");
+                .Append(rowEndTag);
 
             var rowXmlString = rowXml.ToString();
             var extract = "";
@@ -844,7 +820,7 @@ internal partial class OpenXmlTemplate
             }
             else
             {
-                innerXml = string.Concat(notFirstRowElement.Nodes());
+                innerXml = SerializeRowContent(notFirstRowElement);
                 isFirst = false;
             }
 
@@ -856,7 +832,7 @@ internal partial class OpenXmlTemplate
 
             // replace formulas
             ProcessFormulas(rowXml, newRowIndex);
-            var finalXml = CaptureAndClearImageMarkers(CleanXml(rowXml, endPrefix).ToString(), _currentSheetIndex);
+            var finalXml = CaptureAndClearImageMarkers(rowXml.ToString(), _currentSheetIndex);
             await writer.WriteRawAsync(finalXml).ConfigureAwait(false);
 
             //mergecells
@@ -899,7 +875,8 @@ internal partial class OpenXmlTemplate
                     newCell.Value = oldCell.Value.Replace("{{$rowindex}}", mergeBaseRowIndex.ToString());
                 }
 
-                await writer.WriteRawAsync(CleanXml(newRow.ToString(), endPrefix)).ConfigureAwait(false);
+                // the row has the tags of the row it is written for, and the content of its own cells
+                await writer.WriteRawAsync($"{outerXmlOpen} r=\"{mergeBaseRowIndex}\">{SerializeRowContent(newRow)}{rowEndTag}").ConfigureAwait(false);
             }
         }
 
@@ -1079,14 +1056,11 @@ internal partial class OpenXmlTemplate
         if (!rowXml.ToString().Contains("$="))
             return;
 
-        // adding dummy element for correctly parsing namespace prefix
-        rowXml.Insert(0, $"<d xmlns:x14ac=\"{Schemas.SpreadsheetmlXmlX14Ac}\">");
-        rowXml.Append("</d>");
-
-        var rowElement = XElement.Parse(rowXml.ToString());
+        // the row is parsed in the namespaces of the worksheet: the text that is rendered does not declare them
+        var rows = ParseRows(rowXml.ToString());
 
         var index = 1;
-        foreach (var cell in rowElement.Descendants(SpreadsheetNs + "c"))
+        foreach (var cell in rows.Descendants(SpreadsheetNs + "c"))
         {
             // convert cells starting with '$=' into formulas
             /* Target:
@@ -1121,7 +1095,7 @@ internal partial class OpenXmlTemplate
         }
 
         rowXml.Clear();
-        rowXml.Append(rowElement.FirstNode);
+        rowXml.Append(SerializeRows(rows));
     }
 
     private static string? ConvertToDateTimeString(PropertyInfo? propInfo, object? cellValue, CultureInfo culture)
@@ -1132,19 +1106,6 @@ internal partial class OpenXmlTemplate
                      ?? "yyyy-MM-dd HH:mm:ss";
 
         return (cellValue as DateTime?)?.ToString(format, culture);
-    }
-
-    //TODO: need to optimize
-    private static string CleanXml(string? xml, string? prefix) => CleanXml(new StringBuilder(xml), prefix).ToString();
-    private static StringBuilder CleanXml(StringBuilder xml, string? prefix = null)
-    {
-        var sb = xml
-            .Replace($"xmlns:x14ac={Schemas.SpreadsheetmlXmlX14Ac}", "")
-            .Replace($"xmlns={Schemas.SpreadsheetmlXmlMain}", "");
-
-        return !string.IsNullOrEmpty(prefix) 
-            ? sb.Replace($"xmlns:{prefix}={Schemas.SpreadsheetmlXmlMain}", "") 
-            : sb;
     }
 
     private static void InjectSharedStrings(IDictionary<int, string> sharedStrings, IEnumerable<XElement> rows)

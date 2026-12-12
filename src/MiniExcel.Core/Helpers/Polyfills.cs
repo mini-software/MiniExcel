@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.IO.Compression;
 using System.Runtime.InteropServices;
+using System.Xml;
 using System.Xml.Linq;
 
 namespace MiniExcelLib.Core.Helpers;
@@ -103,6 +104,16 @@ public static class Polyfills
         }
 
         public void Dispose() => _source?.Dispose();
+    }
+
+    extension(XNode node)
+    {
+        [EditorBrowsable(EditorBrowsableState.Advanced)]
+        public Task WriteToAsync(XmlWriter writer, CancellationToken cancellationToken)
+        {
+            node.WriteTo(writer);
+            return Task.CompletedTask;
+        }
     }
 #endif
 

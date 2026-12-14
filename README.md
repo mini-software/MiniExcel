@@ -8,13 +8,6 @@ As Luovell joins the Apache Incubator, active development of MiniExcel continues
 
 <h1 align="center">MiniExcel</h1>
 
-> This repository now shows the historical MiniExcel source by default.
-> The original MiniWord source remains on the `main` branch. GitHub issues,
-> pull requests, and releases retained here are from the former MiniWord
-> repository. The `v1.x-maintenance` branch preserves MiniExcel v1 history;
-> MiniExcel tags that would collide with existing MiniWord tags use the
-> `miniexcel-legacy/` prefix.
-
 <p align="center">
     <a href="https://trendshift.io/repositories/3859?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-3859"><img src="https://trendshift.io/api/badge/repositories/3859" alt="Trendshift"></a>
 </p>

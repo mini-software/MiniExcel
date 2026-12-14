@@ -1,9 +1,13 @@
+# Migration notice: This repository is no longer maintained
+
+**[Go to Luovell on GitHub](https://github.com/mini-software/Luovell)**
+
+As Luovell joins the Apache Incubator, active development of MiniExcel continues in Luovell. Please report issues and contribute there. The original documentation remains below for reference.
+
+---
+
 <h1 align="center">MiniExcel</h1>
 
-> **Read-only archive.** Active development for MiniExcel and MiniWord is
-> in [Luovell](https://github.com/mini-software/Luovell). Please open new
-> issues and pull requests there.
->
 > This repository now shows the historical MiniExcel source by default.
 > The original MiniWord source remains on the `main` branch. GitHub issues,
 > pull requests, and releases retained here are from the former MiniWord

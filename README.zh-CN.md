@@ -1,3 +1,11 @@
+# 迁移公告：本仓库已停止维护
+
+**[前往 Luovell（GitHub）](https://github.com/mini-software/Luovell)**
+
+随着 Luovell 加入 Apache 孵化器，MiniExcel 的后续开发已合并到 Luovell。请前往新仓库提交问题或贡献代码。下方保留原说明供参考。
+
+---
+
 <div align="center">
 <p><a href="https://www.nuget.org/packages/MiniExcel"><img src="https://img.shields.io/nuget/v/MiniExcel.svg" alt="NuGet"></a>  <a href="https://www.nuget.org/packages/MiniExcel"><img src="https://img.shields.io/nuget/dt/MiniExcel.svg" alt=""></a>
 <a href="https://gitee.com/dotnetchina/MiniExcel"><img src="https://gitee.com/dotnetchina/MiniExcel/badge/star.svg" alt="star"></a> <a href="https://github.com/mini-software/MiniExcel" rel="nofollow"><img src="https://img.shields.io/github/stars/mini-software/MiniExcel?logo=github" alt="GitHub stars"></a>
